@@ -4,7 +4,7 @@ A **modular studio in the browser** that gathers the S33 family in one place: sy
 
 Made for **Chrome on the Mac** with a MIDI keyboard and Logic Pro. It is a **PWA** in a single HTML file, with no dependencies: every instrument is embedded and runs on one shared audio engine.
 
-> A personal project of the S33 family. The full user manual, in Italian, is in [LEGGIMI.txt](LEGGIMI.txt). Current version: **0.21**.
+> A personal project of the S33 family. The full user manual, in Italian, is in [LEGGIMI.txt](LEGGIMI.txt). Current version: **0.22**.
 
 ---
 
@@ -35,7 +35,7 @@ Made for **Chrome on the Mac** with a MIDI keyboard and Logic Pro. It is a **PWA
 ### Install as an app
 
 ```bash
-cd v0.21
+cd v0.22
 python3 -m http.server 8033
 # open http://localhost:8033 in Chrome → ⋮ menu → Install S33 - Mother Board
 ```
