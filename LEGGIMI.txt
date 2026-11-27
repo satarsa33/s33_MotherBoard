@@ -32,11 +32,14 @@ Novità della 0.23 · ORBIT (sequencer di note a 8 tracce, con scene e brano)
     - − / +: zoom (anche ⌘ + rotella). La rotella scorre su e giù, Maiusc + rotella avanti e indietro.
     - VEL: la velocity, si dipinge con il mouse. CLEAR svuota la clip. ⌘Z annulla, ⇧⌘Z ripete.
     - La tastiera a sinistra fa sentire la nota. Barra spaziatrice: Play/Stop anche da qui.
-  REC (dalla tastiera MIDI)
-    - In corsa: quello che suoni entra nella clip della traccia scelta, giro dopo giro, quantizzato
-      come dice QUANT (OFF: com'è suonato).
-    - Da fermo: un passo alla volta. Ogni nota va sul passo dopo (la linea rossa); i tasti premuti
-      insieme fanno un accordo sullo stesso passo.
+  REC e STEP (dalla tastiera MIDI)
+    - REC: registra a tempo. Da fermo resta in attesa (lampeggia): appena suoni, parte la board
+      (come con Play) e la tua prima nota è l'inizio della clip. Se la board sta già suonando,
+      registra subito. Quello che suoni entra nella clip della traccia scelta, giro dopo giro,
+      quantizzato come dice QUANT (OFF: com'è suonato). Stop per finire.
+      Se il Clock segue Logic, la board non può partire da sola: fai partire Logic e poi suona.
+    - STEP: passo per passo, da fermo. Ogni nota va sul passo dopo (la linea rossa); i tasti
+      premuti insieme fanno un accordo sullo stesso passo. Il passo è quello di GRID.
   LE SCENE (in basso)
     - Una colonna (A…H) è una parte del brano: una clip per traccia. Clic sulla lettera: parte la
       scena, sul prossimo battito, battuta o giro di 4 battute (LAUNCH ON). Doppio clic: il nome.
