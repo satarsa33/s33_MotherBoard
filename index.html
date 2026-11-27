@@ -508,7 +508,7 @@ button:hover{border-color:#5a5750}
 </head>
 <body>
 <div id="fp">
-  <span class="lg">S33 — <b>MOTHER</b> BOARD<small class="ver" title="Versione della Mother Board">v0.22</small></span>
+  <span class="lg">S33 — <b>MOTHER</b> BOARD<small class="ver" title="Versione della Mother Board">v0.23</small></span>
   <button id="go" title="Start the audio engine">Start audio</button><span id="st"></span>
   <span id="load" title="Audio dropouts" hidden><i></i><b>Load</b></span>
   <span class="sep"></span>
@@ -571,9 +571,10 @@ const DEFS = {
   split:{ name:"MIDI Split", c:"#7fb0ff", ports:[{p:"in",dir:"in",t:"midi",l:"MIDI"}].concat([1,2,3,4,5,6,7,8].map(i=>({p:"o" + i, dir:"out", t:"midi", l:String(i)}))), ui:splitUI },
   chord:{ name:"Chords", c:"#c58cf0", ports:[{p:"in",dir:"in",t:"midi",l:"MIDI"},{p:"clkIn",dir:"in",t:"clock",l:"CLK"},{p:"out",dir:"out",t:"midi",l:"CHORD"},{p:"bass",dir:"out",t:"midi",l:"BASS"}], ui:chordUI },
   lp:   { name:"Looper", c:"#f08a24", ports:[{p:"in1",dir:"in",t:"audio",l:"IN 1"},{p:"in2",dir:"in",t:"audio",l:"IN 2"},{p:"in3",dir:"in",t:"audio",l:"IN 3"},{p:"in4",dir:"in",t:"audio",l:"IN 4"},{p:"clkIn",dir:"in",t:"clock",l:"CLK"},{p:"out",dir:"out",t:"audio",l:"OUT"}], ui:lpUIBuild },
-  ain:  { name:"Audio In", c:"#5fb8a0", ports:[{p:"out",dir:"out",t:"audio",l:"OUT"}], ui:ainUIBuild }
+  ain:  { name:"Audio In", c:"#5fb8a0", ports:[{p:"out",dir:"out",t:"audio",l:"OUT"}], ui:ainUIBuild },
+  orb:  { name:"Orbit", c:"#a57ddc", ports:[{p:"in",dir:"in",t:"midi",l:"MIDI"},{p:"clkIn",dir:"in",t:"clock",l:"CLK"}].concat([1,2,3,4,5,6,7,8].map(i=>({p:"t" + i, dir:"out", t:"midi", l:String(i)}))), ui:obUIBuild }
 };
-const ORDER = ["midi","midi2","split","chord","lp","ain","clock","mixer","tc","sb","dm","no","vg","ac","hx","bm","jsb","gr","fm","outm","mout"];
+const ORDER = ["midi","midi2","split","chord","orb","lp","ain","clock","mixer","tc","sb","dm","no","vg","ac","hx","bm","jsb","gr","fm","outm","mout"];
 const DEFAULT_CABLES = [
   {a:{m:"midi",p:"midiOut"}, b:{m:"tc",p:"midiIn"}},
   {a:{m:"clock",p:"clkOut"}, b:{m:"tc",p:"clkIn"}},
@@ -710,6 +711,7 @@ function midiSend(from, data, at, port){
     if(c.b.m === "mout"){ moutSend(data, at); return; }
     if(c.b.m === "split"){ splitIn(data, at); return; }
     if(c.b.m === "chord"){ chordIn(Array.from(data), at); return; }
+    if(c.b.m === "orb"){ obIn(Array.from(data), at); return; }
     if(c.b.m === "fm"){ fmSend(data, at); return; }
     const inp = S33mods[c.b.m].midiInput; if(!inp || !inp.onmidimessage) return;
     atTime(at, ()=>{ try{ inp.onmidimessage({data:new Uint8Array(data), target:inp, timeStamp:performance.now()}); }catch(e){ console.warn(e); } });
@@ -2294,6 +2296,754 @@ setInterval(()=>{
   if(AIN.g && AIN.out !== S33mods.ain.out){ try{ AIN.g.disconnect(); }catch(e){} AIN.g.connect(S33mods.ain.out); AIN.out = S33mods.ain.out; }
 }, 1000);
 
+/* ===== Orbit: sequencer di note a 8 tracce, con scene e brano (MIDI) =====
+   Otto tracce, ognuna con la sua presa MIDI (T1…T8): il cavo decide quale strumento suona.
+   Le clip durano da 1 a 8 battute e girano ognuna sulla sua durata (una da 3 contro una da 4).
+   Una scena è una colonna di clip (intro, strofa, drop…); il brano è la catena delle scene con le ripetizioni.
+   Orbit segue il Clock della board: Play, Stop e tempo sono quelli. Le note escono in anticipo con il loro
+   istante ("at"), come quelle che arrivano da Logic, così suonano a tempo anche con il browser impegnato.
+   Tempi in tick: 96 per battito (un sedicesimo = 24). Una nota è [inizio, durata, altezza, velocity]. */
+const OB_PPQ = 96, OB_BAR = 4 * OB_PPQ, OB_NT = 8, OB_NS = 8;
+const OB_COL = ["#a57ddc","#5aa0ff","#d29a2a","#2fb3a6","#e2402f","#5fcf86","#f08a24","#c9c2b2"];
+const OB_SCALES = { major:[0,2,4,5,7,9,11], minor:[0,2,3,5,7,8,10], dorian:[0,2,3,5,7,9,10], mixo:[0,2,4,5,7,9,10], harm:[0,2,3,5,7,8,11], phryg:[0,1,3,5,7,8,10], chrom:null };
+const OB_SCALE_N = { major:"MAJOR", minor:"MINOR", dorian:"DORIAN", mixo:"MIXOLYDIAN", harm:"HARM. MINOR", phryg:"PHRYGIAN", chrom:"CHROMATIC" };
+const OB_GRIDS = [["1/8",48],["1/16",24],["1/32",12],["1/8T",32],["1/16T",16]];
+const OB_CHORDS = { triad:["TRIAD",[0,2,4]], seventh:["7TH",[0,2,4,6]], ninth:["9TH",[0,2,4,6,8]], sus2:["SUS2",[0,1,4]], sus4:["SUS4",[0,3,4]], power:["POWER",[0,4,7]] };
+const OB_NN = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+const obName = n=>OB_NN[n % 12] + (Math.floor(n / 12) - 1);
+function obDefaults(){
+  return { v:1, grid:24, swing:50, key:0, scale:"major", lock:false, quant:24, rec:false, launch:4, mode:"scenes", end:"stop",
+    sel:0, ed:0, cur:0, nlen:4, chordT:"triad", ghost:-1, fold:false, songSel:0, songStart:0,
+    tracks:Array.from({length:OB_NT}, ()=>({ name:"", ch:1, mute:false, solo:false })),
+    scenes:Array.from({length:OB_NS}, ()=>({ name:"" })),
+    clips:Array.from({length:OB_NS}, ()=>Array(OB_NT).fill(null)), song:[] };
+}
+(function obLoad(){
+  const d = obDefaults(), o = S.orb && typeof S.orb === "object" ? S.orb : {};
+  S.orb = Object.assign(d, o);
+  const z = S.orb;
+  if(!Array.isArray(z.tracks) || z.tracks.length !== OB_NT) z.tracks = d.tracks;
+  z.tracks = z.tracks.map(t=>Object.assign({ name:"", ch:1, mute:false, solo:false }, t));
+  if(!Array.isArray(z.scenes) || z.scenes.length !== OB_NS) z.scenes = d.scenes;
+  if(!Array.isArray(z.clips) || z.clips.length !== OB_NS) z.clips = d.clips;
+  z.clips = z.clips.map(r=>Array.from({length:OB_NT}, (_, i)=>{ const c = r && r[i]; return c && Array.isArray(c.n) ? { len:Math.max(1, Math.min(8, c.len | 0 || 4)), n:c.n.filter(a=>Array.isArray(a) && a.length >= 4) } : null; }));
+  if(!Array.isArray(z.song)) z.song = [];
+  z.song = z.song.filter(c=>c && c.s >= 0 && c.s < OB_NS).map(c=>({ s:c.s | 0, r:Math.max(1, Math.min(64, c.r | 0 || 1)) }));
+  if(!OB_SCALES.hasOwnProperty(z.scale)) z.scale = "major";
+})();
+/* MIDI in arriva qui (la presa MIDI di Orbit): passa alla traccia scelta e, con REC, si registra */
+S33mods.orb.midiInput = { onmidimessage:e=>obIn(Array.from(e.data), null) };
+
+/* ===== motore ===== */
+const OB = { run:false, ended:false, cur:0, sceneStart:0, songI:0, schedTo:0, q:null, offs:[], snd:Array.from({length:OB_NT}, ()=>new Map()),
+  hit:Array(OB_NT).fill(0), recHeld:new Map(), stepHeld:new Set(), stepCur:0, undo:[], redo:[], ver:0 };
+const obClip = (s, t)=>S.orb.clips[s] && S.orb.clips[s][t];
+function obSceneBars(s){ let m = 0; for(let t = 0; t < OB_NT; t++){ const c = obClip(s, t); if(c) m = Math.max(m, c.len); } return m || 4; }
+const obSongOn = ()=>S.orb.mode === "song" && S.orb.song.length > 0;
+const obLive = ()=>!!(ctx && S.mods.orb && CLK.running && clockConnected("orb"));
+const obT = b=>CLK.origin + b * 60 / CLK.bpm;
+function obAudible(t){ const T = S.orb.tracks, solo = T.some(x=>x.solo); return !T[t].mute && (!solo || T[t].solo); }
+function obSendOn(t, n, v, at){ const tr = S.orb.tracks[t], m = OB.snd[t];
+  m.set(n, (m.get(n) || 0) + 1); midiSend("orb", [0x90 | ((tr.ch - 1) & 15), n, Math.max(1, Math.min(127, v))], at, "t" + (t + 1)); OB.hit[t] = at != null ? at : 0; }
+function obSendOff(t, n, at){ const tr = S.orb.tracks[t], m = OB.snd[t], c = m.get(n) || 0;
+  if(c > 1){ m.set(n, c - 1); return; } m.delete(n); midiSend("orb", [0x80 | ((tr.ch - 1) & 15), n, 0], at, "t" + (t + 1)); }
+function obFlushTrack(t){ OB.offs = OB.offs.filter(o=>o.t !== t || (obSendOff(t, o.n, null), false));
+  for(const [n] of [...OB.snd[t]]){ OB.snd[t].set(n, 1); obSendOff(t, n, null); } }
+function obFlush(){ for(let t = 0; t < OB_NT; t++) obFlushTrack(t); OB.offs = []; }
+function obStart(){
+  const z = S.orb, pos = clkPos(ctx.currentTime);
+  OB.run = true; OB.ended = false; OB.q = null;
+  OB.sceneStart = pos < .25 ? 0 : Math.ceil(pos / 4 - 1e-6) * 4; OB.schedTo = OB.sceneStart;
+  if(obSongOn()){ OB.songI = Math.min(z.songStart || 0, z.song.length - 1); OB.cur = z.song[OB.songI].s; }
+  else OB.cur = z.cur;
+}
+function obStop(){ OB.run = false; OB.q = null; obFlush(); OB.recHeld.clear(); obRefresh(); }
+S33mods.orb.onTransport = run=>{ if(!S.mods.orb) return; if(run){ if(!OB.run) obStart(); } else if(OB.run) obStop(); };
+/* le note di una traccia tra i battiti a e b (assoluti) */
+function obPlaySeg(a, b){
+  const z = S.orb, sw = (z.swing - 50) / 100 * .5;
+  for(let t = 0; t < OB_NT; t++){
+    const c = obClip(OB.cur, t); if(!c || !c.n.length || !obAudible(t)) continue;
+    const cl = c.len * 4, lim = c.len * OB_BAR, k0 = Math.floor((a - OB.sceneStart) / cl), k1 = Math.floor((b - OB.sceneStart) / cl);
+    for(let k = k0; k <= k1; k++) for(const nt of c.n){
+      if(nt[0] >= lim) continue;
+      const nb = OB.sceneStart + k * cl + nt[0] / OB_PPQ; if(nb < a || nb >= b) continue;
+      const on = obT(nb + (sw && nt[0] % 48 === 24 ? sw : 0)), off = Math.max(on + .005, obT(nb + Math.min(nt[1], lim) / OB_PPQ) - .002);
+      obSendOn(t, nt[2], nt[3], on); OB.offs.push({ at:off, t, n:nt[2] });
+    }
+  }
+}
+function obEndSong(at){
+  OB.ended = true;
+  const z = S.orb;
+  if(z.end === "stop" && !CLK.src) setTimeout(()=>{ if(OB.ended && CLK.running) clockStop(); }, Math.max(0, (obT(at) - ctx.currentTime) * 1000));
+}
+function obTick(){
+  if(!ctx) return;
+  if(!obLive()){ if(OB.run) obStop(); return; }
+  if(!OB.run) obStart();
+  const now = ctx.currentTime, hz = now + .12, to = clkPos(hz), z = S.orb;
+  // le note da spegnere
+  if(OB.offs.length){ const keep = []; for(const o of OB.offs){ if(o.at < hz) obSendOff(o.t, o.n, o.at); else keep.push(o); } OB.offs = keep; }
+  let from = Math.max(OB.schedTo, OB.sceneStart);
+  for(let guard = 0; from < to && guard < 64; guard++){
+    let end = to;
+    if(OB.q && OB.q.at <= from + 1e-9){ // cambio di scena (o salto nel brano) sulla battuta
+      const q = OB.q; OB.q = null; OB.sceneStart = q.at; OB.ended = false;
+      if(q.song != null){ OB.songI = q.song; OB.cur = z.song[q.song] ? z.song[q.song].s : OB.cur; } else { OB.cur = q.scene; z.cur = q.scene; }
+      continue; }
+    if(OB.q) end = Math.min(end, OB.q.at);
+    if(obSongOn() && !OB.ended){
+      if(OB.songI >= z.song.length) OB.songI = z.song.length - 1;
+      const ch = z.song[Math.min(OB.songI, z.song.length - 1)], span = obSceneBars(ch.s) * 4 * ch.r, eb = OB.sceneStart + span;
+      if(z.end !== "hold" || OB.songI < z.song.length - 1){
+        if(eb <= from + 1e-9){ OB.sceneStart = eb;
+          if(OB.songI + 1 < z.song.length) OB.songI++; else if(z.end === "loop") OB.songI = 0; else { obEndSong(eb); continue; }
+          OB.cur = z.song[OB.songI].s; continue; }
+        end = Math.min(end, eb); }
+      OB.cur = ch.s;
+    }
+    if(!OB.ended) obPlaySeg(from, end);
+    from = end;
+  }
+  OB.schedTo = Math.max(OB.schedTo, to);
+}
+setInterval(obTick, 20);
+/* lancio di una scena: parte sul prossimo battito, battuta o giro di 4 battute */
+function obLaunch(s){
+  const z = S.orb; z.ed = s;
+  if(!OB.run){ z.cur = s; OB.cur = s; save(); obRefresh(); return; }
+  if(OB.cur === s && !OB.q){ obRefresh(); return; }
+  const g = z.launch, pos = clkPos(ctx.currentTime + .03);
+  OB.q = { at:Math.ceil(pos / g - 1e-6) * g, scene:s }; save(); obRefresh();
+}
+function obJump(i){
+  const z = S.orb; if(!z.song[i]) return; z.songStart = i; z.songSel = i;
+  if(OB.run && obSongOn()){ const pos = clkPos(ctx.currentTime + .03); OB.q = { at:Math.ceil(pos / 4 - 1e-6) * 4, song:i }; }
+  save(); obRefresh();
+}
+/* ===== MIDI in: passa alla traccia scelta; con REC registra (in corsa) o scrive passo per passo (da fermo) ===== */
+function obIn(d, at){
+  const z = S.orb, st = d[0] & 0xF0;
+  if(d[0] >= 0xF0) return;
+  const tr = z.tracks[z.sel], dd = d.slice(); dd[0] = st | ((tr.ch - 1) & 15);
+  midiSend("orb", dd, at, "t" + (z.sel + 1));
+  if(!z.rec || (st !== 0x90 && st !== 0x80)) return;
+  const n = d[1], on = st === 0x90 && d[2] > 0;
+  if(OB.run && !OB.ended){
+    const tt = (at != null ? at - S.midiLat / 1000 : ctx.currentTime), b = clkPos(tt);
+    if(on){ OB.recHeld.set(n, { b, v:d[2], s:OB.cur, start:OB.sceneStart }); return; }
+    const h = OB.recHeld.get(n); if(!h) return; OB.recHeld.delete(n);
+    let c = obClip(h.s, z.sel); if(!c){ obPush(); c = z.clips[h.s][z.sel] = { len:z.nlen, n:[] }; } else obPush();
+    const lim = c.len * OB_BAR, q = z.quant;
+    let t = Math.round((h.b - h.start) * OB_PPQ), du = Math.max(1, Math.round((b - h.b) * OB_PPQ));
+    if(q){ t = Math.round(t / q) * q; du = Math.max(q, Math.round(du / q) * q); }
+    t = ((t % lim) + lim) % lim; du = Math.min(du, lim);
+    c.n.push([t, du, n, h.v]); obEdited(); return;
+  }
+  // da fermo: un passo alla volta (accordi: i tasti premuti insieme vanno sullo stesso passo)
+  const s = z.ed;
+  if(on){ let c = obClip(s, z.sel); obPush(); if(!c) c = z.clips[s][z.sel] = { len:z.nlen, n:[] };
+    const lim = c.len * OB_BAR; if(OB.stepCur >= lim) OB.stepCur = 0;
+    c.n = c.n.filter(x=>!(x[0] === OB.stepCur && x[2] === n)); c.n.push([OB.stepCur, z.grid, n, d[2]]); OB.stepHeld.add(n); obEdited(); return; }
+  if(OB.stepHeld.delete(n) && !OB.stepHeld.size){ const c = obClip(s, z.sel), lim = c ? c.len * OB_BAR : OB_BAR * 4; OB.stepCur = (OB.stepCur + z.grid) % lim; obDrawRoll(); }
+}
+/* ===== annulla / ripeti ===== */
+function obPush(){ OB.undo.push(JSON.stringify(S.orb.clips)); if(OB.undo.length > 60) OB.undo.shift(); OB.redo = []; }
+function obUndo(redo){
+  const a = redo ? OB.redo : OB.undo, b = redo ? OB.undo : OB.redo; if(!a.length) return;
+  b.push(JSON.stringify(S.orb.clips)); S.orb.clips = JSON.parse(a.pop()); OBV.sel.clear(); obEdited();
+}
+let obSaveT = 0;
+function obEdited(){ OB.ver++; clearTimeout(obSaveT); obSaveT = setTimeout(save, 200); obRefresh(); }
+
+/* ===== accordi e scala ===== */
+const obScale = ()=>OB_SCALES[S.orb.scale] || null;
+function obInScale(n){ const sc = obScale(); return !sc || sc.includes(((n - S.orb.key) % 12 + 12) % 12); }
+function obSnap(n){ const sc = obScale(); if(!sc) return n; for(let k = 0; k < 12; k++){ if(obInScale(n - k)) return n - k; } return n; }
+function obStep(n, dir){ // un grado della scala sopra o sotto (un semitono senza scala)
+  if(!S.orb.lock || !obScale()) return n + dir; let m = n; do m += dir; while(!obInScale(m) && Math.abs(m - n) < 12); return m; }
+function obChordNotes(root){
+  const sc = obScale() || OB_SCALES.major, key = S.orb.key, rel = ((root - key) % 12 + 12) % 12;
+  let d = 0; for(let i = 0; i < 7; i++) if(sc[i] <= rel) d = i;
+  const base = root - rel + sc[d], at = k=>sc[(d + k) % 7] + 12 * Math.floor((d + k) / 7) - sc[d];
+  const T = OB_CHORDS[S.orb.chordT] || OB_CHORDS.triad;
+  const iv = S.orb.chordT === "power" ? [0, at(4), 12] : T[1].map(at);
+  return { notes:iv.map(x=>base + x).filter(x=>x >= 0 && x <= 127), name:typeof chordName === "function" ? chordName(base, iv) : obName(base) };
+}
+
+/* ===== file .mid ===== */
+function obVlq(n){ const b = [n & 127]; while(n >>= 7) b.unshift((n & 127) | 128); return b; }
+function obMidExport(){
+  const z = S.orb, parts = [];   // [scena, battito d'inizio, battiti]
+  let at = 0;
+  if(obSongOn()) z.song.forEach(c=>{ const L = obSceneBars(c.s) * 4; for(let r = 0; r < c.r; r++){ parts.push([c.s, at, L]); at += L; } });
+  else { const L = obSceneBars(z.ed) * 4; parts.push([z.ed, 0, L]); at = L; }
+  const trk = ev=>{ ev.sort((a, b)=>a[0] - b[0] || a[1] - b[1]); const out = []; let last = 0;
+    ev.forEach(e=>{ out.push(...obVlq(e[0] - last), ...e[2]); last = e[0]; }); out.push(0, 0xFF, 0x2F, 0);
+    return [0x4D,0x54,0x72,0x6B, (out.length >>> 24) & 255, (out.length >>> 16) & 255, (out.length >>> 8) & 255, out.length & 255, ...out]; };
+  const us = Math.round(60e6 / CLK.bpm), name = s=>[...new TextEncoder().encode(s)];
+  const tracks = [trk([[0, 0, [0xFF, 0x51, 3, (us >> 16) & 255, (us >> 8) & 255, us & 255]], [0, 0, [0xFF, 0x58, 4, 4, 2, 24, 8]], [0, 0, [0xFF, 0x03, ...obVlq(5), ...name("Orbit")]]])];
+  for(let t = 0; t < OB_NT; t++){
+    const ch = (z.tracks[t].ch - 1) & 15, ev = [];
+    parts.forEach(([s, b0, L])=>{ const c = obClip(s, t); if(!c) return; const cl = c.len * 4, lim = c.len * OB_BAR;
+      for(let k = 0; k * cl < L; k++) c.n.forEach(nt=>{ if(nt[0] >= lim) return; const s0 = (b0 + k * cl) * OB_PPQ + nt[0]; if(s0 >= (b0 + L) * OB_PPQ) return;
+        const e0 = Math.min(s0 + Math.min(nt[1], lim - nt[0]), (b0 + L) * OB_PPQ); ev.push([s0, 1, [0x90 | ch, nt[2], nt[3]]], [e0, 0, [0x80 | ch, nt[2], 0]]); }); });
+    if(!ev.length) continue;
+    const nm = name(obTrackName(t)); ev.push([0, -1, [0xFF, 0x03, ...obVlq(nm.length), ...nm]]); tracks.push(trk(ev));
+  }
+  const hd = [0x4D,0x54,0x68,0x64, 0,0,0,6, 0,1, 0, tracks.length, 0, OB_PPQ];
+  const bytes = new Uint8Array(hd.concat(...tracks));
+  const nm = (obSongOn() ? "song" : "scene " + "ABCDEFGH"[z.ed]);
+  download(new Blob([bytes], {type:"audio/midi"}), "Orbit " + nm + ".mid");
+}
+function obMidParse(buf){
+  const u = new Uint8Array(buf); let p = 0;
+  const str = ()=>String.fromCharCode(u[p], u[p + 1], u[p + 2], u[p + 3]), u32 = ()=>(u[p++] << 24 | u[p++] << 16 | u[p++] << 8 | u[p++]) >>> 0, u16 = ()=>u[p++] << 8 | u[p++];
+  if(str() !== "MThd") throw new Error("Not a MIDI file"); p += 4; const hl = u32(), fmt = u16(), nt = u16(), div = u16(); p = 8 + hl;
+  if(div & 0x8000) throw new Error("SMPTE time is not supported");
+  const out = [];
+  for(let i = 0; i < nt && p < u.length; i++){
+    if(str() !== "MTrk"){ break; } p += 4; const len = u32(), end = p + len; let t = 0, rs = 0; const open = new Map(), notes = [];
+    while(p < end){
+      let dt = 0, b; do{ b = u[p++]; dt = (dt << 7) | (b & 127); } while(b & 128); t += dt;
+      let s = u[p]; if(s & 128) p++; else s = rs;
+      if(s === 0xFF){ p++; let l = 0; do{ b = u[p++]; l = (l << 7) | (b & 127); } while(b & 128); p += l; continue; }
+      if(s === 0xF0 || s === 0xF7){ let l = 0; do{ b = u[p++]; l = (l << 7) | (b & 127); } while(b & 128); p += l; continue; }
+      rs = s; const ty = s & 0xF0, d1 = u[p++], d2 = (ty === 0xC0 || ty === 0xD0) ? 0 : u[p++];
+      const k = (s & 15) * 128 + d1;
+      if(ty === 0x90 && d2 > 0){ if(!open.has(k)) open.set(k, [t, d2]); }
+      else if(ty === 0x80 || ty === 0x90){ const o = open.get(k); if(o){ open.delete(k); notes.push([o[0], Math.max(1, t - o[0]), d1, o[1]]); } }
+    }
+    p = end;
+    if(notes.length) out.push(notes.map(n=>[Math.round(n[0] * OB_PPQ / div), Math.max(1, Math.round(n[1] * OB_PPQ / div)), n[2], n[3]]));
+  }
+  return out;
+}
+function obMidImport(file){
+  const r = new FileReader();
+  r.onload = ()=>{ try{
+      const tr = obMidParse(r.result), z = S.orb; if(!tr.length){ obMsg("No notes in that file"); return; }
+      obPush(); let t = z.sel, k = 0;
+      tr.forEach(ns=>{ if(t >= OB_NT) return; const lim = 8 * OB_BAR, keep = ns.filter(n=>n[0] < lim);
+        const bars = Math.max(1, Math.min(8, Math.ceil(Math.max(...keep.map(n=>n[0] + n[1])) / OB_BAR)));
+        z.clips[z.ed][t] = { len:bars, n:keep.map(n=>[n[0], Math.min(n[1], bars * OB_BAR - n[0]), n[2], n[3]]) }; t++; k++; });
+      obEdited(); obFit(); obMsg(k + (k === 1 ? " track" : " tracks") + " imported into scene " + "ABCDEFGH"[z.ed]);
+    }catch(e){ obMsg("Could not read the file: " + e.message); } };
+  r.readAsArrayBuffer(file);
+}
+
+/* ===== nomi delle tracce: il loro, o lo strumento collegato ===== */
+function obDest(t){ const c = S.cables.find(c=>c.a.m === "orb" && c.a.p === "t" + (t + 1)); return c ? c.b.m : null; }
+function obDestName(t){ const d = obDest(t); if(!d) return "NOT CONNECTED"; const n = S.cables.filter(x=>x.a.m === "orb" && x.a.p === "t" + (t + 1)).length; return DEFS[d].name.toUpperCase() + (n > 1 ? " +" + (n - 1) : ""); }
+function obTrackName(t){ const n = S.orb.tracks[t].name; if(n) return n; const d = obDest(t); return d ? DEFS[d].name : "Track " + (t + 1); }
+
+/* ===== interfaccia ===== */
+const OBV = { bd:null, tool:"draw", chord:false, z:1, hx:0, vy:null, sel:new Set(), drag:null, lastLen:24, open:false, sig:"", msgT:0, songSig:"", cellSig:"" };
+const OB_RH = 14;
+document.head.insertAdjacentHTML("beforeend", `<style>
+.ob{height:100%;display:flex;flex-direction:column;gap:9px;padding:12px 14px 10px;color:#f1ece4;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+  background:linear-gradient(180deg,#34363a 0,#25272a 40px,#1b1c1e 50%,#161718 100%);position:relative;user-select:none;-webkit-user-select:none}
+.ob::before{content:"";position:absolute;left:0;right:0;top:0;height:4px;background:linear-gradient(90deg,#a57ddc 0 12.5%,#5aa0ff 0 25%,#d29a2a 0 37.5%,#2fb3a6 0 50%,#e2402f 0 62.5%,#5fcf86 0 75%,#f08a24 0 87.5%,#6b6760 0)}
+.ob button{font:800 10px/1 -apple-system,sans-serif;letter-spacing:.1em;color:#a7a198;background:#141516;border:1px solid #34363b;border-radius:6px;padding:7px 8px;cursor:pointer;white-space:nowrap}
+.ob button:hover{color:#f1ece4;border-color:#55585f}
+.ob button.on{color:#151412;background:linear-gradient(#f1ece4,#cfc8b8);border-color:#000}
+.ob select{width:auto;flex:none;font:800 10px/1 -apple-system,sans-serif;letter-spacing:.06em;color:#f1ece4;background:#0d0e0f;border:1px solid #000;border-radius:6px;padding:6px 5px}
+.ob-cap{font:700 8.5px/1 sans-serif;letter-spacing:.24em;color:#8f8a82;white-space:nowrap}
+.ob-top{display:flex;align-items:center;gap:12px;flex:none;height:52px}
+.ob-brand{display:flex;flex-direction:column;gap:6px;flex:none;white-space:nowrap}
+.ob-brand b{font:800 24px/1 "Helvetica Neue",Arial;letter-spacing:.3em}
+.ob-brand i{font-style:normal;font:700 8.5px/1 sans-serif;letter-spacing:.24em;color:#8f8a82}
+.ob-ctr{flex:none;display:flex;align-items:center;gap:8px;background:#08090a;border:1px solid #000;border-radius:8px;padding:5px 10px;box-shadow:inset 0 2px 6px #000}
+.ob-ctr b{font:700 21px/28px ui-monospace,Menlo,monospace;color:#9fdcff;text-shadow:0 0 8px #5aa0ff88;letter-spacing:.06em;min-width:118px}
+.ob-ctr small{font:700 8px/1.25 sans-serif;letter-spacing:.2em;color:#8f8a82}
+.ob-g{display:flex;flex-direction:column;gap:5px}
+.ob-seg{display:flex;gap:2px;background:#0d0e0f;border-radius:7px;padding:2px;border:1px solid #000}
+.ob-seg button{border:none;background:none;padding:6px 7px}
+.ob-seg button.on{background:linear-gradient(#f1ece4,#cfc8b8);color:#151412}
+.ob-val{font:800 11px/1 ui-monospace,Menlo,monospace;background:#0d0e0f;border:1px solid #000;border-radius:6px;padding:7px 9px;cursor:ns-resize;min-width:48px;text-align:center}
+.ob-sp{flex:1}
+.ob .ob-rec.on{background:#e2402f;color:#fff;border-color:#000;box-shadow:0 0 10px #e2402f88}
+.ob-rec{color:#ffb3a6!important}
+.ob-body{flex:1;min-height:0;display:grid;grid-template-columns:240px 1fr;gap:10px}
+.ob-panel{background:linear-gradient(180deg,#202124,#18191b);border:1px solid #000;border-radius:11px;box-shadow:inset 0 1px 0 #ffffff12;min-height:0}
+.ob-tl{padding:7px;display:flex;flex-direction:column;gap:3px;overflow:auto}
+.ob-tk{display:grid;grid-template-columns:5px 1fr auto;gap:7px;align-items:center;padding:6px 7px 6px 5px;border-radius:7px;background:#141516;border:1px solid transparent;cursor:pointer;flex:1;min-height:40px;max-height:64px}
+.ob-tk.on{background:#26282c;border-color:#4a4d54}
+.ob-tk .c{align-self:stretch;border-radius:3px}
+.ob-tk .nm{font:700 11.5px/1.1 sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ob-tk .to{font:700 8.5px/1 ui-monospace,Menlo,monospace;color:#8f8a82;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.03em}
+.ob-tk .to b{color:#8fb4e8;font-weight:700}
+.ob-tk .mn{display:flex;gap:1px;margin-top:5px;height:4px}.ob-tk .mn i{flex:1;border-radius:1px;background:#2a2c30}
+.ob-tk .r{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.ob-tk .ln{font:800 8px/1 sans-serif;letter-spacing:.1em;color:#8f8a82;border:1px solid #34363b;border-radius:4px;padding:3px 4px}
+.ob-tk .ms{display:flex;gap:3px}.ob-tk .ms button{width:19px;height:16px;padding:0;font-size:8.5px;letter-spacing:0;border-radius:3px}
+.ob-tk .ms button.m.on{background:#c9a24e;color:#151412}.ob-tk .ms button.s.on{background:#5aa0ff;color:#08101c}
+.ob-tk .ld{width:6px;height:6px;border-radius:50%;background:#2a2c30}
+.ob-tk .ld.hot{background:var(--tc);box-shadow:0 0 6px var(--tc)}
+.ob-tk select{padding:2px 2px;font-size:8.5px;border-radius:3px;background:#0d0e0f}
+.ob-pr{padding:9px 10px 8px;display:flex;flex-direction:column;min-width:0}
+.ob-prh{display:flex;align-items:center;gap:4px;margin-bottom:7px;flex:none;flex-wrap:nowrap;overflow:hidden}
+.ob-prh button{padding:6px 6px}.ob-prh .ob-seg button{padding:5px 6px}
+.ob-prh .t{font:800 11px/1 sans-serif;letter-spacing:.18em;white-space:nowrap;flex:none;max-width:170px;overflow:hidden;text-overflow:ellipsis}
+.ob-prh .ob-cap{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ob-prh .sw{width:10px;height:10px;border-radius:3px;flex:none}
+.ob .ob-chd.on{background:linear-gradient(#d9c8ff,#a993e0);color:#1b1230}
+.ob-cn{font:700 10px/1 ui-monospace,Menlo,monospace;color:#c7a8f5;min-width:54px}
+.ob-roll{flex:1;min-height:120px;display:grid;grid-template-columns:44px 1fr;grid-template-rows:18px 1fr 54px;border:1px solid #000;border-radius:8px;overflow:hidden;background:#0f1011}
+.ob-roll canvas{display:block;width:100%;height:100%}
+.ob-roll .cw{position:relative;min-width:0;min-height:0}
+.ob-roll .cw canvas{position:absolute;inset:0}
+.ob-roll .vl{font:800 7.5px/1 sans-serif;letter-spacing:.14em;color:#8f8a82;display:flex;align-items:center;justify-content:center;border-top:1px solid #000}
+.ob-roll .vc{border-top:1px solid #000}
+.ob-low{flex:none;height:248px;display:grid;grid-template-columns:1fr 330px;gap:10px}
+.ob-sc{padding:9px 11px;display:flex;flex-direction:column}
+.ob-sch{display:flex;align-items:center;gap:7px;margin-bottom:7px;flex:none}
+.ob-sg{flex:1;min-height:0;display:grid;grid-template-columns:74px repeat(8,1fr);grid-template-rows:30px repeat(8,1fr);gap:3px}
+.ob-sg .ob-sh{font:800 8.5px/1 sans-serif;letter-spacing:.06em;text-align:center;color:#8f8a82;border-radius:5px;background:#141516;cursor:pointer;display:flex;flex-direction:column;justify-content:center;gap:3px;border:1px solid transparent;overflow:hidden;white-space:nowrap}
+.ob-sg .ob-sh b{font-size:12px;color:#f1ece4}
+.ob-sg .ob-sh.ed{border-color:#6a6d74}
+.ob-sg .ob-sh.pl{background:#1d3325;color:#9fdcb3;border-color:#5fcf86}
+.ob-sg .ob-sh.cue{background:#33280f;color:#f2c230;border-color:#c9a24e;animation:obbl .5s steps(2) infinite}
+@keyframes obbl{50%{opacity:.45}}
+.ob-sg .ob-sl{font:700 8.5px/1 sans-serif;color:#8f8a82;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;cursor:pointer}
+.ob-sg .ob-sl.on{color:#f1ece4}
+.ob-sg canvas{width:100%;height:100%;display:block;border-radius:4px;cursor:pointer;min-height:0}
+.ob-song{padding:9px 11px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.ob-chain{display:flex;flex-wrap:wrap;gap:4px;align-content:flex-start;flex:1;min-height:0;overflow:auto}
+.ob-chain span{display:flex;align-items:center;gap:4px;border-radius:6px;padding:6px 7px;background:#141516;border:1px solid #2e3034;font:800 12px/1 sans-serif;cursor:pointer;height:26px}
+.ob-chain span i{font-style:normal;font:700 9px/1 ui-monospace,monospace;color:#8f8a82}
+.ob-chain span.on{border-color:#f1ece4}
+.ob-chain span.now{background:#1d3325;border-color:#5fcf86}
+.ob-chain span.st::before{content:"▸";color:#5fcf86;font-size:9px}
+.ob-se{display:flex;gap:3px;align-items:center;flex-wrap:wrap}
+.ob-se button{padding:5px 6px}
+.ob-pos{font:600 10px/1.3 sans-serif;color:#8f8a82}
+.ob-bot{display:flex;align-items:center;gap:8px;flex:none}
+.ob-msg{font:600 10.5px/1.2 sans-serif;color:#8f8a82;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ob-msg.hot{color:#f2c230}
+.ob .ob-big{font:800 10px/1 sans-serif;letter-spacing:.12em;color:#151412;background:linear-gradient(#f1ece4,#cbc4b3);border:1px solid #000;border-radius:7px;padding:8px 10px}
+.ob-nc{font:700 9px/1 sans-serif;letter-spacing:.14em;color:#f2c230}
+</style>`);
+
+function obUIBuild(bd){
+  OBV.bd = bd;
+  const sc = Object.entries(OB_SCALE_N).map(([k, v])=>`<option value="${k}">${v}</option>`).join("");
+  bd.innerHTML = `<div class="ob">
+  <div class="ob-top">
+    <div class="ob-brand"><b>ORBIT</b><i>8-TRACK SEQUENCER · S33</i></div>
+    <div class="ob-ctr"><b data-o="ctr">001.1.1</b><small>BAR<br>BEAT<br>16TH</small></div>
+    <div class="ob-g"><span class="ob-cap">GRID</span><div class="ob-seg" data-o="gsel">${OB_GRIDS.map(([l, v])=>`<button data-v="${v}">${l}</button>`).join("")}</div></div>
+    <div class="ob-g"><span class="ob-cap">SWING</span><span class="ob-val" data-o="swing" title="Drag up or down · double-click: none">50%</span></div>
+    <div class="ob-g"><span class="ob-cap">SCALE</span><div style="display:flex;gap:3px"><select data-o="key" title="Key">${OB_NN.map((n, i)=>`<option value="${i}">${n}</option>`).join("")}</select><select data-o="scale" title="Scale: the CHORD tool builds the chords of this scale">${sc}</select><button data-o="lock" title="Notes are drawn only inside the scale">LOCK</button></div></div>
+    <span class="ob-nc" data-o="nc"></span>
+    <span class="ob-sp"></span>
+    <div class="ob-g"><span class="ob-cap">RECORD FROM MIDI IN</span><div style="display:flex;gap:4px"><button class="ob-rec" data-o="rec" title="Playing: what you play goes into the selected clip, loop after loop. Stopped: one step at a time (chords too)">● REC</button><select data-o="quant" title="Quantize what you record"><option value="0">QUANT OFF</option>${OB_GRIDS.map(([l, v])=>`<option value="${v}">QUANT ${l}</option>`).join("")}</select></div></div>
+    <div class="ob-g"><span class="ob-cap">EDIT</span><div style="display:flex;gap:4px"><button data-o="undo" title="Undo (⌘Z)">↶ UNDO</button><button data-o="redo" title="Redo (⇧⌘Z)">↷</button></div></div>
+  </div>
+  <div class="ob-body">
+    <div class="ob-panel ob-tl" data-o="tl"></div>
+    <div class="ob-panel ob-pr">
+      <div class="ob-prh">
+        <span class="sw" data-o="sw"></span><span class="t" data-o="tt">TRACK</span><span class="ob-cap" data-o="cl">CLIP A</span>
+        <div class="ob-seg" data-o="len" title="Clip length in bars">${[1,2,3,4,5,6,7,8].map(n=>`<button data-v="${n}">${n}</button>`).join("")}</div>
+        <span class="ob-sp"></span>
+        <div class="ob-seg" data-o="tool"><button data-v="draw" title="Click: a note · drag: longer · right-click: delete">✎ DRAW</button><button data-v="select" title="Drag a box to select">⬚ SELECT</button></div>
+        <button class="ob-chd" data-o="chord" title="Each click writes the chord of the scale on that note">CHORD</button><select data-o="chordT">${Object.entries(OB_CHORDS).map(([k, v])=>`<option value="${k}">${v[0]}</option>`).join("")}</select><span class="ob-cn" data-o="cn"></span>
+        <button data-o="tdn" title="Transpose down (↓) · Shift: an octave">▼</button><button data-o="tup" title="Transpose up (↑) · Shift: an octave">▲</button>
+        <button data-o="q" title="Quantize the selection (or the clip) to the grid">Q</button>
+        <button data-o="hum" title="Humanize: small changes of timing and velocity">HUMAN</button>
+        <button data-o="x2" title="Double: the clip twice as long, notes copied">×2</button><button data-o="h2" title="Halve the length">½</button>
+        <button data-o="fold" title="Show only the notes in use">FOLD</button>
+        <select data-o="ghost" title="See the notes of another track, dashed"></select>
+        <button data-o="zo" title="Zoom out (⌘ + wheel)">−</button><button data-o="zi" title="Zoom in">+</button>
+        <button data-o="clr" title="Clear the clip">CLEAR</button>
+      </div>
+      <div class="ob-roll">
+        <div></div><div class="cw"><canvas data-o="rul"></canvas></div>
+        <div class="cw"><canvas data-o="keys"></canvas></div><div class="cw"><canvas data-o="grid"></canvas><canvas data-o="ov" style="pointer-events:none"></canvas></div>
+        <div class="vl">VEL</div><div class="cw vc"><canvas data-o="vel"></canvas></div>
+      </div>
+    </div>
+  </div>
+  <div class="ob-low">
+    <div class="ob-panel ob-sc">
+      <div class="ob-sch"><span class="ob-cap">SCENES</span><span class="ob-msg" style="margin-left:6px">click a letter: play it · click a clip: edit it · drag a clip: copy · right-click: clear · double-click a letter: name</span><span class="ob-sp"></span>
+        <button data-o="dup" title="Copy the scene being edited to the next empty one">DUPLICATE</button>
+        <span class="ob-cap">LAUNCH ON</span><div class="ob-seg" data-o="launch"><button data-v="1">BEAT</button><button data-v="4">BAR</button><button data-v="16">4 BARS</button></div></div>
+      <div class="ob-sg" data-o="sg"></div>
+    </div>
+    <div class="ob-panel ob-song">
+      <div style="display:flex;align-items:center;gap:7px"><span class="ob-cap">SONG</span><span class="ob-sp"></span><div class="ob-seg" data-o="mode"><button data-v="scenes" title="You launch the scenes">SCENES</button><button data-v="song" title="Orbit plays the chain from the start">SONG</button></div></div>
+      <div class="ob-chain" data-o="chain"></div>
+      <div class="ob-se" data-o="se"></div>
+      <div style="display:flex;align-items:center;gap:6px"><span class="ob-cap">AT THE END</span><div class="ob-seg" data-o="end"><button data-v="stop" title="The song stops (and the board too, on its own clock)">STOP</button><button data-v="loop">LOOP</button><button data-v="hold" title="The last scene keeps playing">HOLD LAST</button></div></div>
+      <div class="ob-pos" data-o="pos"></div>
+    </div>
+  </div>
+  <div class="ob-bot"><span class="ob-msg" data-o="msg"></span><span class="ob-sp"></span>
+    <button class="ob-big" data-o="exp" title="Logic: the song (in SONG) or the scene being edited">⤓ EXPORT .MID</button><button class="ob-big" data-o="imp" title="Into the scene being edited, from the selected track on">⤒ IMPORT .MID</button><input type="file" accept=".mid,.midi,audio/midi" data-o="file" hidden></div>
+  </div>`;
+  const q = k=>bd.querySelector(`[data-o="${k}"]`);
+  OBV.q = q;
+  ["rul","keys","grid","ov","vel"].forEach(k=>{ OBV[k] = q(k); OBV[k + "X"] = OBV[k].getContext("2d"); });
+  obWire();
+  new ResizeObserver(()=>{ obSize(); obDrawRoll(); }).observe(q("grid").parentNode);
+  obRefresh(); obFit();
+}
+function obMsg(t){ const m = OBV.q && OBV.q("msg"); if(!m) return; m.textContent = t; m.classList.add("hot"); clearTimeout(OBV.msgT); OBV.msgT = setTimeout(()=>{ m.classList.remove("hot"); obHelp(); }, 3500); }
+function obHelp(){ const m = OBV.q && OBV.q("msg"); if(!m || m.classList.contains("hot")) return;
+  m.textContent = OBV.tool === "draw" ? "Click: a note · drag right: longer · drag a note: move (⌥ copy) · right-click: delete · ⌫ deletes the selection · ↑↓ transpose · ⌘Z undo · Space: Play"
+    : "Drag a box to select (⇧ adds) · drag the selection to move it (⌥ copy) · ⌫ delete · ⌘A all · ↑↓ transpose · ⌘Z undo"; }
+
+/* --- cablaggio dei controlli --- */
+function obWire(){
+  const q = OBV.q, z = ()=>S.orb;
+  const seg = (k, fn)=>q(k).querySelectorAll("button").forEach(b=>b.onclick = ()=>{ fn(b.dataset.v); save(); obRefresh(); obDrawRoll(); });
+  seg("gsel", v=>{ z().grid = +v; });
+  seg("launch", v=>{ z().launch = +v; });
+  seg("mode", v=>{ z().mode = v; OB.q = null; if(OB.run){ obStop(); obStart(); } });
+  seg("end", v=>{ z().end = v; });
+  seg("tool", v=>{ OBV.tool = v; obHelp(); });
+  seg("len", v=>{ const c = obClip(z().ed, z().sel); obPush(); if(c) c.len = +v; else z().nlen = +v; z().nlen = +v; obEdited(); obFit(); });
+  const sw = q("swing"); let sy = null, s0 = 50;
+  sw.onpointerdown = e=>{ sy = e.clientY; s0 = z().swing; sw.setPointerCapture(e.pointerId); };
+  sw.onpointermove = e=>{ if(sy == null) return; z().swing = Math.max(50, Math.min(75, Math.round(s0 + (sy - e.clientY) / 4))); obRefresh(); };
+  sw.onpointerup = ()=>{ sy = null; save(); }; sw.ondblclick = ()=>{ z().swing = 50; save(); obRefresh(); };
+  q("key").onchange = e=>{ z().key = +e.target.value; save(); obRefresh(); obDrawRoll(); };
+  q("scale").onchange = e=>{ z().scale = e.target.value; save(); obRefresh(); obDrawRoll(); };
+  q("lock").onclick = ()=>{ z().lock = !z().lock; save(); obRefresh(); obDrawRoll(); };
+  q("rec").onclick = ()=>{ z().rec = !z().rec; OB.recHeld.clear(); OB.stepHeld.clear(); if(z().rec && !OB.run){ OB.stepCur = 0; obMsg("Step input: play notes on the keyboard, each one goes on the next step · chords too"); } save(); obRefresh(); obDrawRoll(); };
+  q("quant").onchange = e=>{ z().quant = +e.target.value; save(); };
+  q("undo").onclick = ()=>obUndo(false); q("redo").onclick = ()=>obUndo(true);
+  q("chord").onclick = ()=>{ OBV.chord = !OBV.chord; if(OBV.chord && OBV.tool !== "draw") OBV.tool = "draw"; obRefresh(); };
+  q("chordT").onchange = e=>{ z().chordT = e.target.value; OBV.chord = true; save(); obRefresh(); };
+  q("tup").onclick = e=>obTranspose(e.shiftKey ? 12 : 1); q("tdn").onclick = e=>obTranspose(e.shiftKey ? -12 : -1);
+  q("q").onclick = ()=>obQuant(); q("hum").onclick = ()=>obHuman();
+  q("x2").onclick = ()=>{ const c = obClip(z().ed, z().sel); if(!c || c.len > 4){ obMsg(c ? "A clip is 8 bars at most" : "The clip is empty"); return; } obPush();
+    const L = c.len * OB_BAR; c.n = c.n.filter(n=>n[0] < L); c.n = c.n.concat(c.n.map(n=>[n[0] + L, n[1], n[2], n[3]])); c.len *= 2; obEdited(); obFit(); };
+  q("h2").onclick = ()=>{ const c = obClip(z().ed, z().sel); if(!c || c.len < 2) return; obPush(); c.len = Math.ceil(c.len / 2); obEdited(); obFit(); };
+  q("fold").onclick = ()=>{ z().fold = !z().fold; OBV.vy = null; save(); obRefresh(); obDrawRoll(); };
+  q("ghost").onchange = e=>{ z().ghost = +e.target.value; save(); obDrawRoll(); };
+  q("zi").onclick = ()=>obZoom(2, null); q("zo").onclick = ()=>obZoom(.5, null);
+  q("clr").onclick = ()=>{ const s = z().ed, t = z().sel; if(!obClip(s, t)) return; obPush(); z().clips[s][t] = null; OBV.sel.clear(); obEdited(); };
+  q("dup").onclick = ()=>{ const s = z().ed, to = [...Array(OB_NS).keys()].find(i=>i > s && z().clips[i].every(c=>!c)) ?? [...Array(OB_NS).keys()].find(i=>z().clips[i].every(c=>!c));
+    if(to == null){ obMsg("No empty scene left"); return; } obPush(); z().clips[to] = JSON.parse(JSON.stringify(z().clips[s])); z().scenes[to].name = z().scenes[s].name; z().ed = to; obEdited(); obMsg("Scene " + "ABCDEFGH"[s] + " copied to " + "ABCDEFGH"[to]); };
+  q("exp").onclick = ()=>obMidExport();
+  q("imp").onclick = ()=>q("file").click();
+  q("file").onchange = e=>{ const f = e.target.files[0]; if(f) obMidImport(f); e.target.value = ""; };
+  obWireRoll();
+}
+/* --- aggiornamento di tutto quello che non è la piano roll --- */
+function obRefresh(){
+  if(!OBV.q) return; const q = OBV.q, z = S.orb;
+  const on = (k, v)=>q(k).querySelectorAll("button").forEach(b=>b.classList.toggle("on", b.dataset.v === String(v)));
+  on("gsel", z.grid); on("launch", z.launch); on("mode", z.mode); on("end", z.end); on("tool", OBV.tool);
+  const c = obClip(z.ed, z.sel); on("len", c ? c.len : z.nlen);
+  q("swing").textContent = z.swing + "%"; q("key").value = String(z.key); q("scale").value = z.scale;
+  q("lock").classList.toggle("on", z.lock); q("rec").classList.toggle("on", z.rec); q("quant").value = String(z.quant);
+  q("chord").classList.toggle("on", OBV.chord); q("chordT").value = z.chordT; q("fold").classList.toggle("on", z.fold);
+  q("undo").disabled = !OB.undo.length; q("redo").disabled = !OB.redo.length;
+  q("nc").textContent = S.mods.orb && !clockConnected("orb") ? "CONNECT THE CLOCK TO CLK" : "";
+  q("sw").style.background = OB_COL[z.sel]; q("tt").textContent = (z.sel + 1) + " · " + obTrackName(z.sel).toUpperCase();
+  q("cl").textContent = "CLIP " + "ABCDEFGH"[z.ed] + (z.scenes[z.ed].name ? " · " + z.scenes[z.ed].name.toUpperCase() : "") + (c ? "" : " · EMPTY");
+  const g = q("ghost"), gv = `<option value="-1">GHOST OFF</option>` + [...Array(OB_NT).keys()].filter(t=>t !== z.sel && obClip(z.ed, t)).map(t=>`<option value="${t}">GHOST ${t + 1}</option>`).join("");
+  if(g.innerHTML !== gv) g.innerHTML = gv; g.value = String(z.ghost); if(g.value !== String(z.ghost)) g.value = "-1";
+  obTracks(); obScenes(); obSong();
+}
+function obTracks(){
+  const z = S.orb, tl = OBV.q("tl");
+  const sig = JSON.stringify([z.sel, z.ed, z.tracks, OB.ver, S.cables.filter(c=>c.a.m === "orb").map(c=>c.a.p + c.b.m)]);
+  if(sig === OBV.tsig) return; OBV.tsig = sig;
+  tl.innerHTML = z.tracks.map((t, i)=>{ const c = obClip(z.ed, i), cells = Array(16).fill(0);
+    if(c){ const L = c.len * OB_BAR; c.n.forEach(n=>{ if(n[0] < L) cells[Math.floor(n[0] / L * 16)] = 1; }); }
+    return `<div class="ob-tk ${i === z.sel ? "on" : ""}" data-t="${i}" style="--tc:${OB_COL[i]}"><span class="c" style="background:${OB_COL[i]}"></span>
+      <div style="min-width:0"><div class="nm" title="Double-click to name it">${i + 1} · ${esc(obTrackName(i))}</div><div class="to">→ <b>${esc(obDestName(i))}</b></div><div class="mn">${cells.map(v=>`<i style="${v ? "background:" + OB_COL[i] : ""}"></i>`).join("")}</div></div>
+      <div class="r"><div style="display:flex;gap:4px;align-items:center"><span class="ld"></span><select data-ch="${i}" title="MIDI channel">${[...Array(16).keys()].map(k=>`<option value="${k + 1}">CH${k + 1}</option>`).join("")}</select></div>
+        <div class="ms"><span class="ln">${c ? c.len + (c.len > 1 ? " BARS" : " BAR") : "—"}</span><button class="m ${t.mute ? "on" : ""}" data-m="${i}" title="Mute">M</button><button class="s ${t.solo ? "on" : ""}" data-s="${i}" title="Solo">S</button></div></div></div>`; }).join("");
+  tl.querySelectorAll(".ob-tk").forEach(r=>{ const i = +r.dataset.t;
+    r.onclick = e=>{ if(e.target.closest("button, select")) return; if(z.sel !== i){ z.sel = i; OBV.sel.clear(); OB.stepCur = 0; save(); obRefresh(); obFit(); } };
+    r.querySelector(".nm").ondblclick = ()=>{ const n = prompt("Track name (empty: the instrument's name)", z.tracks[i].name); if(n != null){ z.tracks[i].name = n.trim().slice(0, 24); save(); obRefresh(); } }; });
+  tl.querySelectorAll("select[data-ch]").forEach(s=>{ const i = +s.dataset.ch; s.value = String(z.tracks[i].ch); s.onchange = ()=>{ obFlushTrack(i); z.tracks[i].ch = +s.value; save(); }; });
+  tl.querySelectorAll("button[data-m]").forEach(b=>b.onclick = ()=>{ const i = +b.dataset.m; z.tracks[i].mute = !z.tracks[i].mute; obFlushTrack(i); save(); obRefresh(); });
+  tl.querySelectorAll("button[data-s]").forEach(b=>b.onclick = ()=>{ const i = +b.dataset.s; z.tracks[i].solo = !z.tracks[i].solo; for(let t = 0; t < OB_NT; t++) if(!obAudible(t)) obFlushTrack(t); save(); obRefresh(); });
+}
+function obScenes(){
+  const z = S.orb, sg = OBV.q("sg"), L = "ABCDEFGH";
+  const sig = JSON.stringify([z.ed, z.sel, z.scenes, OB.ver, z.tracks.map(t=>t.name), S.cables.filter(c=>c.a.m === "orb").length]);
+  if(sig !== OBV.cellSig){ OBV.cellSig = sig;
+    let h = `<span></span>` + z.scenes.map((s, i)=>`<div class="ob-sh" data-h="${i}" title="Click: play it · double-click: name it"><b>${L[i]}</b>${esc(s.name || "") || "&nbsp;"}</div>`).join("");
+    for(let t = 0; t < OB_NT; t++){ h += `<span class="ob-sl ${t === z.sel ? "on" : ""}" data-l="${t}">${t + 1} · ${esc(obTrackName(t))}</span>`; for(let s = 0; s < OB_NS; s++) h += `<canvas data-c="${s},${t}"></canvas>`; }
+    sg.innerHTML = h;
+    sg.querySelectorAll(".ob-sh").forEach(e=>{ const s = +e.dataset.h;
+      e.onclick = ()=>{ if(z.mode === "song" && z.song.length){ z.ed = s; save(); obRefresh(); obFit(); return; } obLaunch(s); obFit(); };
+      e.ondblclick = ()=>{ const n = prompt("Name of scene " + L[s] + " (intro, verse, drop…)", z.scenes[s].name); if(n != null){ z.scenes[s].name = n.trim().slice(0, 12); save(); obRefresh(); } }; });
+    sg.querySelectorAll(".ob-sl").forEach(e=>e.onclick = ()=>{ z.sel = +e.dataset.l; OBV.sel.clear(); save(); obRefresh(); obFit(); });
+    sg.querySelectorAll("canvas").forEach(cv=>{ const [s, t] = cv.dataset.c.split(",").map(Number);
+      cv.onpointerdown = e=>{ if(e.button === 2) return; OBV.cdrag = { s, t }; };
+      cv.onpointerup = ()=>{ const d = OBV.cdrag; OBV.cdrag = null; if(!d) return;
+        if(d.s === s && d.t === t){ z.ed = s; z.sel = t; OBV.sel.clear(); save(); obRefresh(); obFit(); return; }
+        const src = obClip(d.s, d.t); if(!src) return; obPush(); z.clips[s][t] = JSON.parse(JSON.stringify(src)); obEdited(); obMsg("Clip copied to " + L[s] + " · track " + (t + 1)); };
+      cv.oncontextmenu = e=>{ e.preventDefault(); if(!obClip(s, t)) return; obPush(); z.clips[s][t] = null; obEdited(); }; });
+    OBV.drawCells = true; }
+  // stato vivo delle intestazioni (in corsa, in coda, in modifica)
+  const playing = OB.run && !OB.ended ? OB.cur : -1, cue = OB.q && OB.q.scene != null ? OB.q.scene : -1;
+  sg.querySelectorAll(".ob-sh").forEach(e=>{ const s = +e.dataset.h; e.classList.toggle("pl", s === playing); e.classList.toggle("cue", s === cue); e.classList.toggle("ed", s === z.ed); });
+  if(OBV.drawCells){ OBV.drawCells = false; sg.querySelectorAll("canvas").forEach(cv=>obCell(cv)); }
+  else sg.querySelectorAll("canvas").forEach(cv=>{ const [s] = cv.dataset.c.split(",").map(Number), k = (s === playing) + "" + (s === z.ed); if(cv._k !== k) obCell(cv); });
+}
+function obCell(cv){
+  const [s, t] = cv.dataset.c.split(",").map(Number), z = S.orb, c = obClip(s, t), r = cv.getBoundingClientRect(), dp = devicePixelRatio || 1;
+  const w = Math.max(10, Math.round(r.width)), h = Math.max(6, Math.round(r.height)); cv.width = w * dp; cv.height = h * dp;
+  const x = cv.getContext("2d"); x.scale(dp, dp); const playing = OB.run && !OB.ended && OB.cur === s, ed = s === z.ed && t === z.sel;
+  cv._k = (s === (OB.run && !OB.ended ? OB.cur : -1)) + "" + (s === z.ed);
+  x.fillStyle = c ? OB_COL[t] + (playing ? "" : "a8") : "#141516"; x.fillRect(0, 0, w, h);
+  if(c && c.n.length){ const L = c.len * OB_BAR, ps = c.n.map(n=>n[2]), lo = Math.min(...ps), hi = Math.max(...ps), rg = Math.max(6, hi - lo);
+    x.fillStyle = "#000000aa"; c.n.forEach(n=>{ if(n[0] >= L) return; x.fillRect(2 + n[0] / L * (w - 4), h - 3 - (n[2] - lo) / rg * (h - 7) - 1.5, Math.max(1.5, n[1] / L * (w - 4)), 2); });
+    x.fillStyle = "#00000099"; x.font = "700 8px ui-monospace,Menlo,monospace"; x.fillText(c.len + "", w - 8, 9); }
+  else if(c){ x.fillStyle = "#00000099"; x.font = "700 8px ui-monospace,Menlo,monospace"; x.fillText(c.len + "", w - 8, 9); }
+  if(ed){ x.strokeStyle = "#f1ece4"; x.lineWidth = 2; x.strokeRect(1, 1, w - 2, h - 2); }
+  else if(playing && c){ x.strokeStyle = "#ffffff70"; x.lineWidth = 1; x.strokeRect(.5, .5, w - 1, h - 1); }
+}
+function obSong(){
+  const z = S.orb, L = "ABCDEFGH", ch = OBV.q("chain"), se = OBV.q("se");
+  const now = OB.run && obSongOn() && !OB.ended ? OB.songI : -1;
+  const sig = JSON.stringify([z.song, z.songSel, z.songStart, now, z.scenes, z.mode]);
+  if(sig !== OBV.songSig){ OBV.songSig = sig;
+    ch.innerHTML = z.song.map((c, i)=>`<span data-i="${i}" class="${i === z.songSel ? "on" : ""} ${i === now ? "now" : ""} ${i === z.songStart && z.songStart > 0 ? "st" : ""}" title="${esc(z.scenes[c.s].name || "Scene " + L[c.s])} · ${obSceneBars(c.s)} bars ×${c.r} · double-click: start here">${L[c.s]}<i data-r="${i}">×${c.r}</i></span>`).join("")
+      + `<span data-add="1" title="Add the scene being edited" style="color:#8f8a82;border-style:dashed">+ ${L[z.ed]}</span>`;
+    ch.querySelectorAll("span[data-i]").forEach(e=>{ const i = +e.dataset.i;
+      e.onclick = ()=>{ z.songSel = i; save(); obSong(); };
+      e.ondblclick = ()=>obJump(i);
+      e.onwheel = ev=>{ ev.preventDefault(); const c = z.song[i]; c.r = Math.max(1, Math.min(64, c.r + (ev.deltaY < 0 ? 1 : -1))); save(); obSong(); }; });
+    ch.querySelector("[data-add]").onclick = ()=>{ z.song.push({ s:z.ed, r:1 }); z.songSel = z.song.length - 1; if(z.mode !== "song" && z.song.length === 1) z.mode = "song"; save(); obRefresh(); };
+    const c = z.song[z.songSel];
+    se.innerHTML = c ? `<span class="ob-cap">CHIP ${z.songSel + 1}</span>${[...L].map((l, i)=>`<button data-sc="${i}" class="${c.s === i ? "on" : ""}">${l}</button>`).join("")}
+      <button data-rp="-1">−</button><span class="ob-cap" style="letter-spacing:.1em">×${c.r}</span><button data-rp="1">+</button><button data-mv="-1" title="Move left">◀</button><button data-mv="1" title="Move right">▶</button><button data-del="1" title="Remove">✕</button>`
+      : `<span class="ob-pos">Add scenes with + : the song plays them in order, each repeated ×N.</span>`;
+    se.querySelectorAll("[data-sc]").forEach(b=>b.onclick = ()=>{ c.s = +b.dataset.sc; save(); obSong(); });
+    se.querySelectorAll("[data-rp]").forEach(b=>b.onclick = ()=>{ c.r = Math.max(1, Math.min(64, c.r + +b.dataset.rp)); save(); obSong(); });
+    se.querySelectorAll("[data-mv]").forEach(b=>b.onclick = ()=>{ const i = z.songSel, j = i + +b.dataset.mv; if(j < 0 || j >= z.song.length) return; [z.song[i], z.song[j]] = [z.song[j], z.song[i]]; z.songSel = j; save(); obSong(); });
+    se.querySelectorAll("[data-del]").forEach(b=>b.onclick = ()=>{ z.song.splice(z.songSel, 1); z.songSel = Math.max(0, Math.min(z.songSel, z.song.length - 1)); z.songStart = Math.min(z.songStart, Math.max(0, z.song.length - 1)); save(); obRefresh(); });
+  }
+}
+/* --- posizione, ogni pochi fotogrammi --- */
+function obLive2(){
+  if(!OBV.q || !OBV.open) return;
+  const z = S.orb, q = OBV.q, run = OB.run && ctx;
+  const pos = run ? Math.max(0, clkPos(ctx.currentTime)) : 0, rel = run ? Math.max(0, pos - OB.sceneStart) : 0;
+  const t = run ? String(Math.floor(pos / 4) + 1).padStart(3, "0") + "." + (Math.floor(pos) % 4 + 1) + "." + (Math.floor(pos * 4) % 4 + 1) : "---.-.-";
+  if(q("ctr").textContent !== t) q("ctr").textContent = t;
+  let total = 0; z.song.forEach(c=>total += obSceneBars(c.s) * c.r);
+  let p = "";
+  if(z.song.length){ const sec = total * 4 * 60 / CLK.bpm, mm = s=>Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+    if(run && obSongOn() && !OB.ended){ let done = 0; for(let i = 0; i < OB.songI; i++) done += obSceneBars(z.song[i].s) * z.song[i].r;
+      const ch = z.song[OB.songI], L = obSceneBars(ch.s), b = done + Math.floor(rel / 4) + 1;
+      p = `Bar ${b} of ${total} · ${"ABCDEFGH"[ch.s]} ${Math.floor(rel / (L * 4)) + 1}/${ch.r} · ${mm((done * 4 + rel) * 60 / CLK.bpm)} / ${mm(sec)}`; }
+    else p = `${z.song.length} parts · ${total} bars · ${mm(sec)} at ${Math.round(CLK.bpm)} BPM` + (z.mode === "song" ? "" : " · press SONG to play it"); }
+  if(q("pos").textContent !== p) q("pos").textContent = p;
+  // le luci delle tracce
+  const nowT = ctx ? ctx.currentTime : 0;
+  OBV.q("tl").querySelectorAll(".ob-tk").forEach(r=>{ const i = +r.dataset.t, h = OB.hit[i], a = OB.snd[i].size > 0 || (h && nowT - h < .12 && nowT >= h); r.querySelector(".ld").classList.toggle("hot", a); });
+  obScenes(); obSong();
+}
+setInterval(obLive2, 90);
+
+/* ===== piano roll ===== */
+function obSize(){ const dp = devicePixelRatio || 1; ["rul","keys","grid","ov","vel"].forEach(k=>{ const c = OBV[k], r = c.getBoundingClientRect(); c._w = r.width; c._h = r.height; c.width = Math.max(1, r.width * dp); c.height = Math.max(1, r.height * dp); OBV[k + "X"].setTransform(dp, 0, 0, dp, 0, 0); }); }
+const obCur = ()=>obClip(S.orb.ed, S.orb.sel);
+const obLenB = ()=>{ const c = obCur(); return c ? c.len : S.orb.nlen; };
+function obRows(){ const z = S.orb, c = obCur();
+  if(z.fold){ const s = new Set(); if(c) c.n.forEach(n=>s.add(n[2])); const gc = z.ghost >= 0 ? obClip(z.ed, z.ghost) : null; if(gc) gc.n.forEach(n=>s.add(n[2]));
+    if(z.lock && obScale()) for(let n = 36; n <= 84; n++) if(obInScale(n)) s.add(n);
+    if(s.size < 4){ for(let n = 48; n <= 72; n++) if(!z.lock || obInScale(n)) s.add(n); }
+    return [...s].sort((a, b)=>b - a); }
+  const r = []; for(let n = 127; n >= 0; n--) r.push(n); return r; }
+function obGeom(){ const W = OBV.grid._w || 600, H = OBV.grid._h || 300, beats = obLenB() * 4, ppb = W / beats * OBV.z, rows = obRows();
+  OBV.hx = Math.max(0, Math.min(OBV.hx, beats * ppb - W));
+  if(OBV.vy == null){ const c = obCur(); let mid = 60; if(c && c.n.length){ const ps = c.n.map(n=>n[2]).sort((a, b)=>a - b); mid = ps[ps.length >> 1]; }
+    let i = rows.indexOf(mid); if(i < 0) i = rows.findIndex(n=>n <= mid); if(i < 0) i = 0; OBV.vy = i * OB_RH - H / 2; }
+  OBV.vy = Math.max(0, Math.min(OBV.vy, rows.length * OB_RH - H));
+  return { W, H, ppb, rows, beats, x:t=>t / OB_PPQ * ppb - OBV.hx, t:x=>(x + OBV.hx) / ppb * OB_PPQ, y:i=>i * OB_RH - OBV.vy, r:y=>Math.floor((y + OBV.vy) / OB_RH) }; }
+function obFit(){ OBV.z = 1; OBV.hx = 0; OBV.vy = null; OBV.sel.clear(); if(OBV.grid){ obSize(); obDrawRoll(); } }
+function obZoom(f, mx){ const g = obGeom(), x = mx == null ? g.W / 2 : mx, tk = g.t(x); OBV.z = Math.max(1, Math.min(16, OBV.z * f)); const g2 = obGeom(); OBV.hx = Math.max(0, tk / OB_PPQ * g2.ppb - x); obDrawRoll(); }
+function obDrawRoll(){
+  if(!OBV.grid || !OBV.grid._w) return;
+  const z = S.orb, c = obCur(), g = obGeom(), X = OBV.gridX, col = OB_COL[z.sel], lim = obLenB() * OB_BAR, sc = obScale();
+  X.clearRect(0, 0, g.W, g.H); X.fillStyle = "#0f1011"; X.fillRect(0, 0, g.W, g.H);
+  const r0 = Math.max(0, g.r(0)), r1 = Math.min(g.rows.length - 1, g.r(g.H));
+  for(let i = r0; i <= r1; i++){ const n = g.rows[i], pc = n % 12, y = g.y(i), bk = [1,3,6,8,10].includes(pc);
+    if(z.lock && sc && !obInScale(n)){ X.fillStyle = "#050506"; X.fillRect(0, y, g.W, OB_RH); X.strokeStyle = "#ffffff08"; X.beginPath(); for(let xx = -OB_RH + ((-OBV.hx) % 8); xx < g.W; xx += 8){ X.moveTo(xx, y + OB_RH); X.lineTo(xx + OB_RH, y); } X.stroke(); }
+    else if(bk){ X.fillStyle = "#0a0b0c"; X.fillRect(0, y, g.W, OB_RH); }
+    if(((pc - z.key) % 12 + 12) % 12 === 0 && sc){ X.fillStyle = "#a57ddc14"; X.fillRect(0, y, g.W, OB_RH); }
+    X.fillStyle = pc === 0 || pc === 5 ? "#ffffff12" : "#ffffff07"; X.fillRect(0, y + OB_RH - 1, g.W, 1); }
+  // righe del tempo: griglia, battiti, battute
+  const step = z.grid, minPx = 5; let gs = step; while(gs / OB_PPQ * g.ppb < minPx) gs *= 2;
+  for(let t = Math.floor(g.t(0) / gs) * gs; t <= g.t(g.W); t += gs){ const x = Math.round(g.x(t)) + .5;
+    X.fillStyle = t % OB_BAR === 0 ? "#ffffff38" : t % OB_PPQ === 0 ? "#ffffff17" : "#ffffff09"; X.fillRect(x, 0, 1, g.H); }
+  // fantasma
+  if(z.ghost >= 0 && z.ghost !== z.sel){ const gc = obClip(z.ed, z.ghost); if(gc){ const gl = gc.len * OB_BAR; X.setLineDash([3, 3]); X.strokeStyle = OB_COL[z.ghost] + "cc"; X.lineWidth = 1;
+    for(let k = 0; k * gl < lim; k++) gc.n.forEach(n=>{ if(n[0] >= gl) return; const t = n[0] + k * gl; if(t >= lim) return; const i = g.rows.indexOf(n[2]); if(i < 0) return;
+      const x = g.x(t), w = Math.max(3, n[1] / OB_PPQ * g.ppb - 1), y = g.y(i); if(x > g.W || x + w < 0 || y > g.H || y + OB_RH < 0) return; X.strokeRect(x + .5, y + 2.5, w - 1, OB_RH - 5); });
+    X.setLineDash([]); } }
+  // note
+  if(c) c.n.forEach(n=>{ if(n[0] >= lim) return; const i = g.rows.indexOf(n[2]); if(i < 0) return;
+    const x = g.x(n[0]), w = Math.max(3, Math.min(n[1], lim - n[0]) / OB_PPQ * g.ppb - 1), y = g.y(i); if(x > g.W || x + w < 0 || y > g.H || y + OB_RH < 0) return;
+    const sel = OBV.sel.has(n);
+    X.globalAlpha = .45 + .55 * n[3] / 127; X.fillStyle = col; X.fillRect(x, y + 1, w, OB_RH - 2); X.globalAlpha = 1;
+    X.fillStyle = "#ffffff55"; X.fillRect(x, y + 1, w, 1);
+    X.strokeStyle = sel ? "#ffffff" : "#000000aa"; X.lineWidth = sel ? 1.5 : 1; X.strokeRect(x + .5, y + 1.5, w - 1, OB_RH - 3);
+    if(w > 26){ X.fillStyle = "#000000b0"; X.font = "700 8px ui-monospace,Menlo,monospace"; X.fillText(obName(n[2]), x + 3, y + 10); } });
+  // rettangolo di selezione
+  const d = OBV.drag; if(d && d.mode === "box"){ X.strokeStyle = "#f1ece4"; X.setLineDash([4, 3]); X.strokeRect(Math.min(d.x0, d.x1) + .5, Math.min(d.y0, d.y1) + .5, Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0)); X.setLineDash([]); }
+  // passo per passo
+  if(z.rec && !OB.run){ const x = g.x(OB.stepCur); X.fillStyle = "#e2402f"; X.fillRect(x, 0, 2, g.H); X.fillStyle = "#e2402f33"; X.fillRect(x, 0, z.grid / OB_PPQ * g.ppb, g.H); }
+  obDrawKeys(g); obDrawRuler(g); obDrawVel(g);
+}
+function obDrawKeys(g){
+  const X = OBV.keysX, W = OBV.keys._w, sc = obScale(), z = S.orb, on = OB.snd[z.sel];
+  X.clearRect(0, 0, W, g.H); X.fillStyle = "#0f1011"; X.fillRect(0, 0, W, g.H);
+  const r0 = Math.max(0, g.r(0)), r1 = Math.min(g.rows.length - 1, g.r(g.H));
+  for(let i = r0; i <= r1; i++){ const n = g.rows[i], pc = n % 12, y = g.y(i), bk = [1,3,6,8,10].includes(pc);
+    X.fillStyle = on.has(n) ? OB_COL[z.sel] : bk ? "#26272a" : "#e9e4d8"; X.fillRect(0, y, W - 1, OB_RH - 1);
+    if(z.lock && sc && !obInScale(n)){ X.fillStyle = "#000000a0"; X.fillRect(0, y, W - 1, OB_RH - 1); }
+    if(pc === 0 || z.fold){ X.fillStyle = bk ? "#9a958a" : "#3d3a35"; X.font = "700 8px ui-monospace,Menlo,monospace"; X.fillText(obName(n), 3, y + 10); } }
+}
+function obDrawRuler(g){
+  const X = OBV.rulX, W = OBV.rul._w, H = OBV.rul._h; X.clearRect(0, 0, W, H); X.fillStyle = "#141516"; X.fillRect(0, 0, W, H);
+  X.font = "800 9px ui-monospace,Menlo,monospace";
+  for(let b = 0; b < g.beats; b++){ const x = g.x(b * OB_PPQ); if(x < -40 || x > W) continue;
+    if(b % 4 === 0){ X.fillStyle = "#ffffff55"; X.fillRect(x, 0, 1, H); X.fillStyle = "#c9c2b2"; X.fillText(String(b / 4 + 1), x + 4, 12); }
+    else if(g.ppb > 18){ X.fillStyle = "#ffffff22"; X.fillRect(x, H - 5, 1, 5); } }
+}
+function obDrawVel(g){
+  const X = OBV.velX, W = OBV.vel._w, H = OBV.vel._h, c = obCur(), col = OB_COL[S.orb.sel], lim = obLenB() * OB_BAR;
+  X.clearRect(0, 0, W, H); X.fillStyle = "#0f1011"; X.fillRect(0, 0, W, H);
+  X.fillStyle = "#ffffff0a"; X.fillRect(0, H / 2, W, 1);
+  if(c) c.n.forEach(n=>{ if(n[0] >= lim) return; const x = g.x(n[0]); if(x < -4 || x > W) return; const h = (H - 6) * n[3] / 127, s = OBV.sel.has(n);
+    X.fillStyle = s ? "#ffffff" : col; X.fillRect(x, H - h, 3, h); X.fillRect(x - 1, H - h, 5, 2); });
+}
+/* la linea che corre (solo quando suona la scena della clip aperta) */
+function obOverlay(){
+  if(!OBV.open || !OBV.ov || !OBV.ov._w){ requestAnimationFrame(obOverlay); return; }
+  const X = OBV.ovX, W = OBV.ov._w, H = OBV.ov._h, z = S.orb; X.clearRect(0, 0, W, H);
+  if(OB.run && !OB.ended && ctx && OB.cur === z.ed){ const c = obCur(); if(c){ const g = obGeom(), cl = c.len * 4, rel = clkPos(ctx.currentTime) - OB.sceneStart;
+    if(rel >= 0){ const x = g.x(((rel % cl) + cl) % cl * OB_PPQ); X.fillStyle = "#ffffff"; X.shadowColor = "#fff"; X.shadowBlur = 8; X.fillRect(x, 0, 2, H); X.shadowBlur = 0; } } }
+  if(OB.snd[z.sel].size && OBV.keys._w) obDrawKeys(obGeom()); else if(OBV.kdirty) obDrawKeys(obGeom());
+  OBV.kdirty = OB.snd[z.sel].size > 0;
+  requestAnimationFrame(obOverlay);
+}
+requestAnimationFrame(obOverlay);
+
+/* --- mouse sulla piano roll --- */
+function obHit(g, x, y){ const c = obCur(); if(!c) return null; const i = g.r(y), n = g.rows[i], tk = g.t(x), lim = obLenB() * OB_BAR;
+  for(let k = c.n.length - 1; k >= 0; k--){ const a = c.n[k]; if(a[2] !== n || a[0] >= lim) continue; const e = a[0] + Math.max(a[1], 1); if(tk >= a[0] && tk < e){ const ex = g.x(Math.min(e, lim)); return { n:a, edge:ex - x < 6 && ex - g.x(a[0]) > 9 }; } }
+  return null; }
+function obAudition(n, v){ if(!ctx) return; const t = S.orb.sel; obSendOn(t, n, v || 100, null); setTimeout(()=>obSendOff(t, n, null), 180); }
+function obWireRoll(){
+  const cv = OBV.grid, z = ()=>S.orb;
+  const P = e=>{ const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.oncontextmenu = e=>e.preventDefault();
+  cv.onpointerdown = e=>{
+    cv.setPointerCapture(e.pointerId); const [x, y] = P(e), g = obGeom(), h = obHit(g, x, y), gr = z().grid, s = z().ed, t = z().sel;
+    if(e.button === 2 || (e.button === 0 && e.ctrlKey)){ OBV.drag = { mode:"erase", pushed:false }; obErase(g, x, y); return; }
+    if(h){
+      if(!OBV.sel.has(h.n)){ if(!e.shiftKey) OBV.sel.clear(); OBV.sel.add(h.n); } else if(e.shiftKey && !h.edge){ OBV.sel.delete(h.n); obDrawRoll(); return; }
+      obPush(); const notes = [...OBV.sel]; let list = notes;
+      if(e.altKey && !h.edge){ const c = obCur(); list = notes.map(n=>{ const m = n.slice(); c.n.push(m); return m; }); OBV.sel = new Set(list); }
+      OBV.drag = { mode:h.edge ? "len" : "move", x0:x, y0:y, r0:g.r(y), t0:g.t(x), list, orig:list.map(n=>n.slice()), moved:false };
+      if(!h.edge) obAudition(h.n[2], h.n[3]); obDrawRoll(); return; }
+    if(OBV.tool === "select" || e.shiftKey){ if(!e.shiftKey) OBV.sel.clear(); OBV.drag = { mode:"box", x0:x, y0:y, x1:x, y1:y, keep:new Set(OBV.sel) }; obDrawRoll(); return; }
+    // una nota nuova (o un accordo)
+    const row = g.rows[g.r(y)]; if(row == null) return;
+    const tk = Math.max(0, Math.floor(g.t(x) / gr) * gr), lim = obLenB() * OB_BAR; if(tk >= lim) return;
+    obPush(); let c = obCur(); if(!c) c = z().clips[s][t] = { len:z().nlen, n:[] };
+    let ps = [z().lock ? obSnap(row) : row], nm = "";
+    if(OBV.chord){ const C = obChordNotes(row); ps = C.notes; nm = C.name; }
+    const len = Math.min(OBV.lastLen, lim - tk), list = ps.map(p=>[tk, len, p, 100]);
+    c.n = c.n.filter(a=>!(a[0] === tk && ps.includes(a[2]))); list.forEach(n=>c.n.push(n));
+    OBV.sel = new Set(list); OBV.drag = { mode:"new", list, t0:tk };
+    if(nm){ OBV.q("cn").textContent = nm; }
+    ps.forEach(p=>obAudition(p, 100)); obEdited(); obDrawRoll();
+  };
+  cv.onpointermove = e=>{
+    const d = OBV.drag, [x, y] = P(e), g = obGeom();
+    if(!d){ const h = obHit(g, x, y); cv.style.cursor = h ? (h.edge ? "ew-resize" : "grab") : OBV.tool === "select" ? "crosshair" : "copy"; return; }
+    const gr = z().grid, lim = obLenB() * OB_BAR;
+    if(d.mode === "erase"){ obErase(g, x, y); return; }
+    if(d.mode === "box"){ d.x1 = x; d.y1 = y; const c = obCur(); OBV.sel = new Set(d.keep);
+      if(c){ const t0 = g.t(Math.min(d.x0, x)), t1 = g.t(Math.max(d.x0, x)), i0 = g.r(Math.min(d.y0, y)), i1 = g.r(Math.max(d.y0, y));
+        c.n.forEach(n=>{ const i = g.rows.indexOf(n[2]); if(i >= i0 && i <= i1 && n[0] < t1 && n[0] + n[1] > t0 && n[0] < lim) OBV.sel.add(n); }); }
+      obDrawRoll(); return; }
+    if(d.mode === "new"){ const e2 = Math.max(d.t0 + gr, Math.round(g.t(x) / gr) * gr), L = Math.min(e2, lim) - d.t0; d.list.forEach(n=>n[1] = L); OBV.lastLen = L; obDrawRoll(); return; }
+    if(d.mode === "len"){ const dt = Math.round((g.t(x) - d.t0) / gr) * gr; d.list.forEach((n, k)=>{ n[1] = Math.max(Math.min(gr, d.orig[k][1]), Math.min(lim - n[0], d.orig[k][1] + dt)); }); OBV.lastLen = d.list[0][1]; d.moved = true; obDrawRoll(); return; }
+    if(d.mode === "move"){ let dt = Math.round((g.t(x) - d.t0) / gr) * gr, dr = g.r(y) - d.r0;
+      const mn = Math.min(...d.orig.map(n=>n[0])), mx = Math.max(...d.orig.map(n=>n[0])); dt = Math.max(-mn, Math.min(lim - 1 - mx, dt));
+      d.list.forEach((n, k)=>{ const o = d.orig[k], oi = g.rows.indexOf(o[2]); let ni = Math.max(0, Math.min(g.rows.length - 1, (oi < 0 ? 0 : oi) + dr)), p = g.rows[ni];
+        if(z().lock && !OBV.chord) p = obSnap(p); n[0] = o[0] + dt; n[2] = Math.max(0, Math.min(127, p)); });
+      if(dt || dr) d.moved = true;
+      if(dr !== d.lastDr && dr){ d.lastDr = dr; obAudition(d.list[0][2], d.list[0][3]); }
+      obDrawRoll(); }
+  };
+  cv.onpointerup = ()=>{ const d = OBV.drag; OBV.drag = null; if(!d) return;
+    if(d.mode === "box"){ obDrawRoll(); return; }
+    if(d.mode === "move" || d.mode === "len"){ if(!d.moved){ OB.undo.pop(); } else { obDedupe(); obEdited(); } obDrawRoll(); return; }
+    if(d.mode === "erase"){ if(d.pushed) obEdited(); return; }
+    obEdited(); obDrawRoll(); };
+  cv.onwheel = e=>{ e.preventDefault(); const [x] = P(e);
+    if(e.metaKey || e.ctrlKey){ obZoom(e.deltaY < 0 ? 1.25 : .8, x); return; }
+    const dx = e.shiftKey ? e.deltaY : e.deltaX, dy = e.shiftKey ? 0 : e.deltaY;
+    OBV.hx += dx; OBV.vy = (OBV.vy || 0) + dy; obDrawRoll(); };
+  OBV.rul.parentNode.onwheel = cv.onwheel;
+  // tastiera: ascolto
+  OBV.keys.onpointerdown = e=>{ const r = OBV.keys.getBoundingClientRect(), g = obGeom(), n = g.rows[g.r(e.clientY - r.top)]; if(n != null) obAudition(n, 100); };
+  OBV.keys.onwheel = e=>{ e.preventDefault(); OBV.vy = (OBV.vy || 0) + e.deltaY; obDrawRoll(); };
+  // velocity: si dipinge
+  const vc = OBV.vel; let vdn = false;
+  const vpaint = e=>{ const r = vc.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, g = obGeom(), c = obCur(); if(!c) return;
+    const v = Math.max(1, Math.min(127, Math.round((1 - (y - 3) / (r.height - 6)) * 127))), hits = c.n.filter(n=>Math.abs(g.x(n[0]) + 1 - x) < 4);
+    if(!hits.length) return; const useSel = hits.some(n=>OBV.sel.has(n)) && OBV.sel.size > 1;
+    (useSel ? [...OBV.sel] : hits).forEach(n=>n[3] = v); obDrawRoll(); };
+  vc.onpointerdown = e=>{ vc.setPointerCapture(e.pointerId); vdn = true; obPush(); vpaint(e); };
+  vc.onpointermove = e=>{ if(vdn) vpaint(e); };
+  vc.onpointerup = ()=>{ if(vdn){ vdn = false; obEdited(); } };
+}
+function obErase(g, x, y){ const h = obHit(g, x, y); if(!h) return; const d = OBV.drag, c = obCur(); if(d && !d.pushed){ obPush(); d.pushed = true; }
+  c.n = c.n.filter(n=>n !== h.n); OBV.sel.delete(h.n); if(!c.n.length){} obDrawRoll(); }
+function obDedupe(){ const c = obCur(); if(!c) return; const at = new Map(), out = [];   // due note uguali nello stesso punto: resta quella spostata
+  for(const n of c.n){ const k = n[0] + ":" + n[2], i = at.get(k); if(i === undefined){ at.set(k, out.length); out.push(n); } else if(OBV.sel.has(n)) out[i] = n; }
+  c.n = out; }
+function obTargets(){ const c = obCur(); if(!c) return []; return OBV.sel.size ? [...OBV.sel] : c.n; }
+function obTranspose(k){ const ns = obTargets(); if(!ns.length) return; obPush();
+  ns.forEach(n=>{ n[2] = Math.abs(k) === 12 ? n[2] + k : obStep(n[2], k); n[2] = Math.max(0, Math.min(127, n[2])); }); obEdited(); obDrawRoll(); }
+function obQuant(){ const ns = obTargets(); if(!ns.length) return; obPush(); const g = S.orb.grid, lim = obLenB() * OB_BAR;
+  ns.forEach(n=>{ n[0] = Math.min(lim - g, Math.round(n[0] / g) * g); n[1] = Math.max(g, Math.round(n[1] / g) * g); }); obDedupe(); obEdited(); obDrawRoll(); obMsg("Quantized to " + OB_GRIDS.find(x=>x[1] === g)[0]); }
+function obHuman(){ const ns = obTargets(); if(!ns.length) return; obPush(); const lim = obLenB() * OB_BAR;
+  ns.forEach(n=>{ n[0] = Math.max(0, Math.min(lim - 1, n[0] + Math.round((Math.random() - .5) * 8))); n[3] = Math.max(1, Math.min(127, Math.round(n[3] + (Math.random() - .5) * 24))); }); obEdited(); obDrawRoll(); obMsg("Humanized: ±4 ticks, ±12 velocity"); }
+/* tasti, quando Orbit è aperta */
+addEventListener("keydown", e=>{
+  if(typeof openK === "undefined" || openK !== "orb") return;
+  if(e.target.closest && e.target.closest("input, select, textarea")) return;
+  const m = e.metaKey || e.ctrlKey, c = obCur();
+  if(e.code === "Space"){ e.preventDefault(); const b = document.getElementById("play"); if(b) b.click(); return; }
+  if(m && e.key.toLowerCase() === "z"){ e.preventDefault(); obUndo(e.shiftKey); return; }
+  if(m && e.key.toLowerCase() === "a"){ e.preventDefault(); if(c){ OBV.sel = new Set(c.n.filter(n=>n[0] < c.len * OB_BAR)); obDrawRoll(); } return; }
+  if(e.key === "Backspace" || e.key === "Delete"){ if(!c || !OBV.sel.size) return; e.preventDefault(); obPush(); c.n = c.n.filter(n=>!OBV.sel.has(n)); OBV.sel.clear(); obEdited(); obDrawRoll(); return; }
+  if(e.key === "ArrowUp" || e.key === "ArrowDown"){ e.preventDefault(); obTranspose((e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 12 : 1)); return; }
+  if((e.key === "ArrowLeft" || e.key === "ArrowRight") && OBV.sel.size){ e.preventDefault(); obPush(); const g = S.orb.grid * (e.key === "ArrowLeft" ? -1 : 1), lim = obLenB() * OB_BAR;
+    OBV.sel.forEach(n=>{ n[0] = Math.max(0, Math.min(lim - 1, n[0] + g)); }); obEdited(); obDrawRoll(); return; }
+  if(e.key === "d" || e.key === "D"){ OBV.tool = "draw"; obRefresh(); obHelp(); } else if(e.key === "s" && !m){ OBV.tool = "select"; obRefresh(); obHelp(); }
+  else if(e.key === "c" && !m){ OBV.chord = !OBV.chord; obRefresh(); }
+});
+/* aprendo il pannello: misure fresche e piano roll al centro */
+function obOpen(){ OBV.open = true; requestAnimationFrame(()=>{ obSize(); obRefresh(); OBV.cellSig = ""; obScenes(); obFit(); obHelp(); }); }
+function obClose(){ OBV.open = false; }
+/* tolto dalla board: niente note appese */
+setInterval(()=>{ if(!S.mods.orb && (OB.run || OB.snd.some(m=>m.size))) obStop(); }, 300);
+/* per il ritratto nella casa */
+function obView(){ const z = S.orb, s = OB.run && !OB.ended ? OB.cur : z.ed, pos = OB.run && ctx ? clkPos(ctx.currentTime) - OB.sceneStart : -1;
+  return { s, run:OB.run && !OB.ended, pos, song:obSongOn(), songI:OB.songI, clips:z.clips[s] }; }
+
 /* ===== Sessioni =====
    Board e strumenti salvano già il loro stato nel browser (stessa origine della board).
    Una sessione è l'istantanea di quelle voci in un file JSON; aprirla le riscrive e ricarica la pagina.
@@ -2350,7 +3100,7 @@ function sessApply(obj, handle){
 function fromBoardSession(o){
   const st = Object.assign({}, o.storage); let b = null; try{ b = JSON.parse(st["s33-board-v2"] || "null"); }catch(e){}
   delete st["s33-board-v2"]; const vol = st["s33-board-v2-vol"]; delete st["s33-board-v2-vol"]; if(vol != null) st[KEY + "-vol"] = vol;
-  const mods = {}, used = ORDER.filter(k=>!["split","chord","lp","ac","hx","ain","bm"].includes(k)).filter(k=>k !== "midi2" || (b && b.cables || []).some(c=>c.a.m === "midi2"));
+  const mods = {}, used = ORDER.filter(k=>!["split","chord","lp","ac","hx","ain","bm","orb"].includes(k)).filter(k=>k !== "midi2" || (b && b.cables || []).some(c=>c.a.m === "midi2"));
   used.forEach((k, i)=>{ mods[k] = [i % 5, Math.floor(i / 5)]; });
   const ns = { mods, cables:(b && b.cables) || [], mix:b && b.mix, clock:b && b.clock, midiIn:b && b.midiIn, midiOut:b && b.midiOut, rec:b && b.rec };
   st[KEY] = JSON.stringify(ns);
@@ -2420,6 +3170,7 @@ const CAT = {
   midi:{n:"MIDI IN", s:"Keyboard and controllers", g:"svc"}, midi2:{n:"MIDI IN 2", s:"A second controller (LPD8)", g:"svc"},
   split:{n:"MIDI SPLIT", s:"One MIDI channel per output (Logic)", g:"svc"},
   chord:{n:"CHORDS", s:"Chords and arpeggios (MIDI)", g:"svc"},
+  orb:{n:"ORBIT", s:"8-track note sequencer · scenes and song", g:"svc"},
   lp:{n:"LOOPER", s:"4-track cassette looper", g:"fx"},
   ain:{n:"AUDIO IN", s:"Sound card or mic: guitar, voice, synths", g:"svc"},
   clock:{n:"CLOCK", s:"Common tempo", g:"svc"}, mixer:{n:"MIXER", s:"Fader, pan, send, mute, solo", g:"svc"},
@@ -2459,7 +3210,7 @@ function mkPanel(id){
 function placePanel(id){
   const p = P[id]; if(!p) return; const d = DEFS[id], W = cv.clientWidth, H = cv.clientHeight;
   let r;
-  if(FULL(id)) r = {x:10, y:10, w:W - 20, h:H - 20};
+  if(FULL(id) || id === "orb") r = {x:10, y:10, w:W - 20, h:H - 20};
   else if(id === "fm"){ const w = Math.min(820, W - 60), h = H - 40; r = {x:(W - w) / 2, y:20, w, h}; }
   else if(id === "mixer"){ const n = Math.max(1, MIXCH.filter(([m])=>S.mods[m]).length), w = Math.min(1120, W - 60, 140 + n * 150), h = Math.min(640, H - 60); r = {x:(W - w) / 2, y:(H - h) / 2, w, h}; }
   else if(id === "lp"){ // il Looper si ingrandisce con la finestra (tutta la scheda in scala, come uno strumento a tutta pagina)
@@ -2478,10 +3229,10 @@ function placePanel(id){
 function openModule(k){
   if(!DEFS[k]) return; mkPanel(k); if(openK && openK !== k) P[openK].el.classList.remove("open");
   openK = k; placePanel(k); P[k].el.classList.add("open"); $("#back").classList.add("on"); PEEK.innerHTML = "";
-  hint(DEFS[k].name + " is open · Esc or ← Board to go back"); if(k === "lp") lpOpen();
+  hint(DEFS[k].name + " is open · Esc or ← Board to go back"); if(k === "lp") lpOpen(); if(k === "orb") obOpen();
   if(P[k].fr) setTimeout(()=>{ try{ P[k].fr.focus(); }catch(e){} }, 50);
 }
-function closeOpen(){ if(!openK) return; P[openK].el.classList.remove("open"); openK = null; $("#back").classList.remove("on"); hint(); }
+function closeOpen(){ if(!openK) return; if(openK === "orb") obClose(); P[openK].el.classList.remove("open"); openK = null; $("#back").classList.remove("on"); hint(); }
 function escOpen(e){ if(e.key === "Escape" && openK){ e.preventDefault(); closeOpen(); } }
 $("#back").onclick = closeOpen;
 const rebuildMixer = ()=>{ if(P.mixer){ DEFS.mixer.ui(P.mixer.bd); placePanel("mixer"); } };
@@ -2522,6 +3273,12 @@ function autoCable(k){
       if(i >= 0) removeCable(i); L(src, "midiOut", "chord", "in"); if(t) L("chord", "out", t, "midiIn"); }
     else if(!hasOut("chord", "out")){ const t = SYN.find(m=>S.mods[m] && !hasIn(m, "midiIn")); if(t) L("chord", "out", t, "midiIn"); } }
   if(SYN.includes(k) && S.mods.chord && !hasIn(k, "midiIn") && !hasOut("chord", "out")) L("chord", "out", k, "midiIn");
+  if(k === "orb"){ // la tastiera entra in Orbit (che la passa alla traccia scelta); il synth che suonava diventa la traccia 1
+    const src = S.mods.midi ? "midi" : S.mods.midi2 ? "midi2" : null, OS = ["vg","hx","tc","no","fm","ac","gr"]; let first = null;
+    if(src && !hasIn("orb", "in")){ const i = S.cables.findIndex(c=>c.a.m === src && SYN.includes(c.b.m) && c.b.p === "midiIn"); if(i >= 0){ first = S.cables[i].b.m; removeCable(i); } L(src, "midiOut", "orb", "in"); }
+    [first, ...OS.filter(m=>S.mods[m] && m !== first && !hasIn(m, "midiIn"))].filter(Boolean).slice(0, 8).forEach((m, i)=>L("orb", "t" + (i + 1), m, "midiIn")); }
+  if(SYN.includes(k) && S.mods.orb && !hasIn(k, "midiIn")){ const t = [1,2,3,4,5,6,7,8].find(i=>!hasOut("orb", "t" + i)); if(t) L("orb", "t" + t, k, "midiIn"); }
+  if(k === "midi" && S.mods.orb && !hasIn("orb", "in")) L("midi", "midiOut", "orb", "in");
   if(k === "lp" && S.mods.outm && !hasOut("lp", "out")) L("lp", "out", "outm", "in");
   if(k === "ain" && S.mods.lp){ const f = ["in2","in1","in3","in4"].find(p=>!S.cables.some(c=>c.b.m === "lp" && c.b.p === p)); if(f) L("ain", "out", "lp", f); }
   if(k === "split" && !hasIn("split", "in")){ const src = S.mods.midi ? "midi" : S.mods.midi2 ? "midi2" : null; if(src) L(src, "midiOut", "split", "in"); }
@@ -2844,6 +3601,15 @@ const PORT = {
         if(run || t.pend) e.r += run ? 3 : 9; e.gg.setAttribute("transform", `rotate(${e.r} ${e.cx} ${e.cy})`); e.gg.setAttribute("opacity", t.len || t.mode === "rec" || t.pend ? 1 : .35);
         const col = t.mode === "rec" || t.pend === "rec" ? "#e2402f" : t.mode === "dub" ? "#ff7a2f" : t.mode === "play" ? "#5fcf86" : t.len ? "#6d685d" : "#262421";
         st[i].setAttribute("fill", col); glow(st[i], t.mode === "rec" || t.mode === "dub" || t.mode === "play"); }); }; },
+  orb:(g,x,y,w,h,c)=>{ const lw = w - 18, lanes = [], heads = [];
+    for(let t = 0; t < 8; t++){ const ly = y + 1 + t * 5.4; R(g, x, ly, lw, 4, "#26282c", {rx:1}); lanes.push(el("g", {}, g)); heads.push(R(g, x, ly - .5, 1.6, 5, "#ffffff", {rx:.5, op:0})); }
+    const lt = tx(g, x + w, y + 17, 15, "A", {a:"end", mono:1, f:c, w:700, ls:"0"}), sub = tx(g, x + w, y + 30, 6.5, "", {a:"end", mono:1, f:"#8a8478", w:600, ls:".2"});
+    let sig = "";
+    return now=>{ const v = obView();
+      const k = v.s + ":" + OB.ver; if(k !== sig){ sig = k; lanes.forEach((gg, t)=>{ gg.innerHTML = ""; const cl = v.clips[t]; if(!cl) return; const L = cl.len * OB_BAR;
+        cl.n.forEach(n=>{ if(n[0] < L) R(gg, x + n[0] / L * lw, y + 1 + t * 5.4, Math.max(1, n[1] / L * lw - .4), 4, OB_COL[t], {rx:.6}); }); }); }
+      const L = "ABCDEFGH"[v.s]; if(lt.textContent !== L) lt.textContent = L; const st = v.run ? (v.song ? "SONG" : "PLAY") : ""; if(sub.textContent !== st) sub.textContent = st;
+      heads.forEach((e, t)=>{ const cl = v.clips[t]; if(!v.run || !cl || v.pos < 0){ e.setAttribute("opacity", 0); return; } const b = cl.len * 4; e.setAttribute("x", x + (((v.pos % b) + b) % b) / b * lw); e.setAttribute("opacity", .9); }); }; },
   clock:(g,x,y,w,h,c)=>{ R(g, x, y, w, 28, "#050705", {rx:4}); const t = tx(g, x + w - 10, y + 22, 22, "120", {a:"end", f:"#5fcf86", mono:1, w:600, ls:"1"}); t.setAttribute("filter", "url(#gl)");
     const b = [0,1,2,3].map(i=>D(g, x + 8 + i * 16, y + 37, 3.2, "#1b2f21"));
     return (now, l, LV, run)=>{ const v = CLK.bpm < 100 ? CLK.bpm.toFixed(1) : String(Math.round(CLK.bpm)); if(t.textContent !== v) t.textContent = v;

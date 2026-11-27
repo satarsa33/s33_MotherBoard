@@ -1,5 +1,59 @@
-S33 - MOTHER BOARD · v0.22
+S33 - MOTHER BOARD · v0.23
 ==========================
+
+Novità della 0.23 · ORBIT (sequencer di note a 8 tracce, con scene e brano)
+  Un modulo nuovo nella lista (servizi): scrive e suona le parti dei synth, così la board fa un brano
+  intero anche senza Logic. Si apre a tutta pagina.
+  LE PRESE
+    - T1…T8: una uscita MIDI per traccia. Il cavo decide chi suona (Vega, Hexa, Twin Core, Nostos,
+      FM-1, Acid, Chords, il MIDI Out verso Logic…). Ogni traccia ha anche il suo canale MIDI (CH).
+    - MIDI: la tastiera. Quello che suoni passa alla traccia scelta (senti il suo strumento) e con REC
+      si registra. CLK: il Clock. Orbit segue Play, Stop e tempo della board (o di Logic).
+    - Aggiungendo Orbit i cavi si fanno da soli: Clock → CLK, MIDI In → MIDI, e il synth che suonava
+      la tastiera diventa la traccia 1; gli altri synth senza MIDI le tracce dopo.
+  LE TRACCE (a sinistra)
+    - Clic per sceglierla. Doppio clic sul nome per rinominarla (vuoto: il nome dello strumento).
+    - M e S: mute e solo. La lucina si accende quando la traccia suona.
+  LA PIANO ROLL (la clip della traccia scelta, nella scena scelta)
+    - Durata della clip: 1–8 battute (i numeri accanto al nome). Ogni clip gira sulla sua durata:
+      una da 3 battute contro una da 4 cambia giro ogni volta.
+    - ✎ DRAW: clic per una nota, trascina a destra per allungarla. Trascina una nota per spostarla
+      (⌥ la copia), dal bordo destro per allungarla. Tasto destro (o ctrl-clic): cancella, anche
+      trascinando. ⬚ SELECT (o Maiusc): un riquadro per scegliere più note.
+    - CHORD: ogni clic scrive l'accordo della scala su quella nota (TRIAD, 7TH, 9TH, SUS2, SUS4, POWER).
+      Il nome dell'accordo compare accanto. Poi sono note normali: si spostano una a una.
+    - GRID 1/8…1/16T: il passo per disegnare. SWING: le note in levare dei sedicesimi (trascina).
+    - SCALE e LOCK: tonalità e scala; con LOCK le note si scrivono solo dentro la scala
+      (le righe fuori sono tratteggiate) e ▲▼ salgono di un grado.
+    - ▲▼ (o le frecce): trasporta la selezione, o tutta la clip; con Maiusc di un'ottava.
+      ◀▶ con una selezione: sposta di un passo. Q: quantizza. HUMAN: piccoli spostamenti di tempo
+      e velocity. ×2: la clip lunga il doppio con le note copiate. ½: dimezza la durata.
+    - FOLD: solo le righe in uso. GHOST: le note di un'altra traccia della scena, tratteggiate.
+    - − / +: zoom (anche ⌘ + rotella). La rotella scorre su e giù, Maiusc + rotella avanti e indietro.
+    - VEL: la velocity, si dipinge con il mouse. CLEAR svuota la clip. ⌘Z annulla, ⇧⌘Z ripete.
+    - La tastiera a sinistra fa sentire la nota. Barra spaziatrice: Play/Stop anche da qui.
+  REC (dalla tastiera MIDI)
+    - In corsa: quello che suoni entra nella clip della traccia scelta, giro dopo giro, quantizzato
+      come dice QUANT (OFF: com'è suonato).
+    - Da fermo: un passo alla volta. Ogni nota va sul passo dopo (la linea rossa); i tasti premuti
+      insieme fanno un accordo sullo stesso passo.
+  LE SCENE (in basso)
+    - Una colonna (A…H) è una parte del brano: una clip per traccia. Clic sulla lettera: parte la
+      scena, sul prossimo battito, battuta o giro di 4 battute (LAUNCH ON). Doppio clic: il nome.
+      In SONG il clic sulla lettera sceglie solo la scena da modificare.
+    - Clic su una casella: si modifica quella clip. Trascinare una casella su un'altra: la copia.
+      Tasto destro: la svuota. DUPLICATE copia tutta la scena nella prima vuota.
+  IL BRANO (SONG)
+    - + aggiunge la scena che stai modificando. Clic su un pezzo per sceglierlo: sotto cambi scena,
+      ripetizioni (×N, anche con la rotella), posizione, o lo togli. Doppio clic: parte da lì.
+    - In SONG Orbit suona la catena da sola; in SCENES le scene le lanci tu.
+    - AT THE END: STOP (si ferma anche la board, se il Clock non segue Logic), LOOP, HOLD LAST.
+  EXPORT .MID / IMPORT .MID
+    - Export: per Logic. In SONG tutto il brano, in SCENES la scena che stai modificando
+      (le clip ripetute fino alla durata della scena). Una traccia per traccia, con tempo e nomi.
+    - Import: un file .mid nella scena che stai modificando, dalla traccia scelta in poi
+      (una traccia del file per traccia di Orbit, fino a 8 battute).
+  Clip, scene e brano si salvano nella sessione e nell'ultima sessione, come gli altri moduli.
 
 Novità della 0.22 · PULSAR
   - Nuovo strumento PULSAR (dalla lista dei moduli): sei tracce di batteria con i suoni 808, 909
@@ -168,7 +222,7 @@ Novità della 0.9 · ACID (bass line)
 Novità della 0.8 · APP (PWA)
   La Mother Board si installa come un'app: icona nel Dock, finestra sua, funziona anche offline.
   Il service worker ha bisogno di un indirizzo http, non di un file aperto con doppio clic:
-    1. Terminale:  cd ~/Desktop/S33_Project/"s33_Mother Board"/v0.21
+    1. Terminale:  cd ~/Desktop/S33_Project/"s33_Mother Board"/v0.23
                    python3 -m http.server 8033
     2. Chrome:     http://localhost:8033
     3. Menu ⋮ → "Trasmetti, salva e condividi" → "Installa S33 - Mother Board"
@@ -285,8 +339,9 @@ RICOSTRUIRE (cartella build; il modulo Chords è in build/mb_chord.js)
   Il template nasce da quello della Board, poi gli strumenti si incorporano con il build.py della Board:
   cd "s33_Mother Board"
   python3 build/mb_make.py "../s33 - Board/build/board-template.html" build/mb_ui.css build/mb_ui.html build/mb_ui.js build/mb-template.html
-  python3 "../s33 - Board/build/build.py" "../s33 - Twin Core/v9 (1.0.2)/index.html" "../s33_Stompbox/v3/index.html" "../s33_Drum Machine/s33-Drum Machine-L02/v1.3 (1.3.0)/index.html" "../s33 - Nostos One Synth/v7 (1.5.0)/index.html" "../s33 - JSB/v9/index.html" "../s33_Granular/s33_Granular Machine/v4 (Board)/index.html" "../s33_Vega/v9 (1.2.0)/index.html" build/mb-template.html "v0.22/index.html"
-  python3 build/mb_embed.py "../s33_Acid/v1 (1.0.0)/index.html" v0.22/index.html "../s33_Hexa/v1 (1.0.0)/index.html" "../s33_Pulsar/v4 (1.2.0)/index.html"
+  python3 "../s33 - Board/build/build.py" "../s33 - Twin Core/v9 (1.0.2)/index.html" "../s33_Stompbox/v3/index.html" "../s33_Drum Machine/s33-Drum Machine-L02/v1.3 (1.3.0)/index.html" "../s33 - Nostos One Synth/v7 (1.5.0)/index.html" "../s33 - JSB/v9/index.html" "../s33_Granular/s33_Granular Machine/v4 (Board)/index.html" "../s33_Vega/v9 (1.2.0)/index.html" build/mb-template.html "v0.23/index.html"
+  python3 build/mb_embed.py "../s33_Acid/v1 (1.0.0)/index.html" v0.23/index.html "../s33_Hexa/v1 (1.0.0)/index.html" "../s33_Pulsar/v4 (1.2.0)/index.html"
   (poi accanto a index.html i file di build/pwa, con VERSIONE nuova in sw.js)
   Pulsar si aggiunge con build/mb_patch_0.22_pulsar.py (già applicato a mb_make.py e mb_embed.py).
   I moduli Chords, Looper e Audio In sono in build/mb_chord.js, build/mb_looper.js e build/mb_audioin.js: mb_make.py li inserisce da solo.
+  Orbit è in build/mb_orbit.js (anche lui inserito da mb_make.py; le prese, i cavi automatici e il ritratto sono in mb_make.py e mb_ui.js).
