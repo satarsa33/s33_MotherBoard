@@ -2587,9 +2587,10 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 .ob button.on{color:#151412;background:linear-gradient(#f1ece4,#cfc8b8);border-color:#000}
 .ob select{width:auto;flex:none;font:800 10px/1 -apple-system,sans-serif;letter-spacing:.06em;color:#f1ece4;background:#0d0e0f;border:1px solid #000;border-radius:6px;padding:6px 5px}
 .ob-cap{font:700 8.5px/1 sans-serif;letter-spacing:.24em;color:#8f8a82;white-space:nowrap}
-.ob-top{display:flex;align-items:center;gap:12px;flex:none;height:52px}
+.ob-top{display:flex;align-items:center;gap:10px;flex:none;height:52px;min-width:0}
 .ob-brand{display:flex;flex-direction:column;gap:6px;flex:none;white-space:nowrap}
 .ob-brand b{font:800 24px/1 "Helvetica Neue",Arial;letter-spacing:.3em}
+@media (max-width:1400px){.ob-brand b{font-size:19px;letter-spacing:.2em}.ob-brand i{display:none}.ob-ctr b{font-size:17px;min-width:92px}.ob-ctr small{display:none}.ob-top{gap:7px}}
 .ob-brand i{font-style:normal;font:700 8.5px/1 sans-serif;letter-spacing:.24em;color:#8f8a82}
 .ob-ctr{flex:none;display:flex;align-items:center;gap:8px;background:#08090a;border:1px solid #000;border-radius:8px;padding:5px 10px;box-shadow:inset 0 2px 6px #000}
 .ob-ctr b{font:700 21px/28px ui-monospace,Menlo,monospace;color:#9fdcff;text-shadow:0 0 8px #5aa0ff88;letter-spacing:.06em;min-width:118px}
@@ -2622,7 +2623,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 .ob-tk .ld.hot{background:var(--tc);box-shadow:0 0 6px var(--tc)}
 .ob-tk select{padding:2px 2px;font-size:8.5px;border-radius:3px;background:#0d0e0f}
 .ob-pr{padding:9px 10px 8px;display:flex;flex-direction:column;min-width:0}
-.ob-prh{display:flex;align-items:center;gap:4px;margin-bottom:7px;flex:none;flex-wrap:nowrap;overflow:hidden}
+.ob-prh{display:flex;align-items:center;gap:4px;row-gap:5px;margin-bottom:7px;flex:none;flex-wrap:wrap}
 .ob-prh button{padding:6px 6px}.ob-prh .ob-seg button{padding:5px 6px}
 .ob-prh .t{font:800 11px/1 sans-serif;letter-spacing:.18em;white-space:nowrap;flex:none;max-width:170px;overflow:hidden;text-overflow:ellipsis}
 .ob-prh .ob-cap{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -2662,6 +2663,8 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 .ob-msg{font:600 10.5px/1.2 sans-serif;color:#8f8a82;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ob-msg.hot{color:#f2c230}
 .ob .ob-big{font:800 10px/1 sans-serif;letter-spacing:.12em;color:#151412;background:linear-gradient(#f1ece4,#cbc4b3);border:1px solid #000;border-radius:7px;padding:8px 10px}
+.pn.ovl{z-index:60;box-shadow:0 -10px 50px #000d,0 0 0 1px #000}
+.ob .ob-mix.on{background:linear-gradient(#9fdcb3,#6fbf8a);color:#0c1a10}
 .ob-nc{font:700 9px/1 sans-serif;letter-spacing:.14em;color:#f2c230}
 </style>`);
 
@@ -2678,8 +2681,9 @@ function obUIBuild(bd){
     <div class="ob-g"><span class="ob-cap">SCALE</span><div style="display:flex;gap:3px"><select data-o="key" title="Key">${OB_NN.map((n, i)=>`<option value="${i}">${n}</option>`).join("")}</select><select data-o="scale" title="Scale: the CHORD tool builds the chords of this scale">${sc}</select><button data-o="lock" title="Notes are drawn only inside the scale">LOCK</button></div></div>
     <span class="ob-nc" data-o="nc"></span>
     <span class="ob-sp"></span>
-    <div class="ob-g"><span class="ob-cap">RECORD FROM MIDI IN</span><div style="display:flex;gap:4px"><button class="ob-rec" data-o="rec" title="Record in time: when stopped, one bar of count-in, then the board starts · the notes go into the selected clip, loop after loop">● REC</button><button class="ob-stp" data-o="step" title="Step input (when stopped): each note goes on the next step, keys held together make a chord">STEP</button><select data-o="quant" title="Quantize what you record"><option value="0">QUANT OFF</option>${OB_GRIDS.map(([l, v])=>`<option value="${v}">QUANT ${l}</option>`).join("")}</select></div></div>
-    <div class="ob-g"><span class="ob-cap">EDIT</span><div style="display:flex;gap:4px"><button data-o="undo" title="Undo (⌘Z)">↶ UNDO</button><button data-o="redo" title="Redo (⇧⌘Z)">↷</button></div></div>
+    <div class="ob-g"><span class="ob-cap">RECORD (MIDI IN)</span><div style="display:flex;gap:4px"><button class="ob-rec" data-o="rec" title="Record in time: when stopped, one bar of count-in, then the board starts · the notes go into the selected clip, loop after loop">● REC</button><button class="ob-stp" data-o="step" title="Step input (when stopped): each note goes on the next step, keys held together make a chord">STEP</button><select data-o="quant" title="Quantize what you record"><option value="0">QUANT OFF</option>${OB_GRIDS.map(([l, v])=>`<option value="${v}">QUANT ${l}</option>`).join("")}</select></div></div>
+    <div class="ob-g"><span class="ob-cap">VOLUMES</span><button class="ob-mix" data-o="mix" title="The Mixer over Orbit, while it plays (key M)">MIXER</button></div>
+    <div class="ob-g"><span class="ob-cap">UNDO</span><div style="display:flex;gap:4px"><button data-o="undo" title="Undo (⌘Z)">↶</button><button data-o="redo" title="Redo (⇧⌘Z)">↷</button></div></div>
   </div>
   <div class="ob-body">
     <div class="ob-panel ob-tl" data-o="tl"></div>
@@ -2768,6 +2772,7 @@ function obWire(){
   q("step").onclick = ()=>{ z().step = !z().step; if(z().step){ z().rec = false; obPreCancel(); OB.stepCur = 0; obMsg("Step input: each note you play goes on the next step (the red line) · chords too · works when stopped"); }
     OB.stepHeld.clear(); save(); obRefresh(); obDrawRoll(); };
   q("quant").onchange = e=>{ z().quant = +e.target.value; save(); };
+  q("mix").onclick = ()=>obMixer();
   q("undo").onclick = ()=>obUndo(false); q("redo").onclick = ()=>obUndo(true);
   q("chord").onclick = ()=>{ OBV.chord = !OBV.chord; if(OBV.chord && OBV.tool !== "draw") OBV.tool = "draw"; obRefresh(); };
   q("chordT").onchange = e=>{ z().chordT = e.target.value; OBV.chord = true; save(); obRefresh(); };
@@ -3083,6 +3088,11 @@ function obHuman(){ const ns = obTargets(); if(!ns.length) return; obPush(); con
 /* tasti, quando Orbit è aperta */
 addEventListener("keydown", e=>{
   if(typeof openK === "undefined" || openK !== "orb") return;
+  if(e.key === "Escape" && obMixerOn()){ e.preventDefault(); e.stopImmediatePropagation(); obMixer(false); return; }
+  const typing = e.target.closest && e.target.closest("select, textarea, input:not([type=range]):not([type=checkbox]):not([type=button])");
+  if((e.key === "m" || e.key === "M") && !e.metaKey && !e.ctrlKey && !e.altKey && !typing){ e.preventDefault(); obMixer(); return; }
+  if(e.code === "Space" && !typing){ e.preventDefault(); const b = document.getElementById("play"); if(b) b.click(); if(e.target.blur) e.target.blur(); return; }
+  if(obMixerOn() && e.target.closest && e.target.closest(".pn.ovl")) return;
   if(e.target.closest && e.target.closest("input, select, textarea")) return;
   const m = e.metaKey || e.ctrlKey, c = obCur();
   if(e.code === "Space"){ e.preventDefault(); const b = document.getElementById("play"); if(b) b.click(); return; }
@@ -3097,7 +3107,22 @@ addEventListener("keydown", e=>{
 });
 /* aprendo il pannello: misure fresche e piano roll al centro */
 function obOpen(){ OBV.open = true; requestAnimationFrame(()=>{ obSize(); obRefresh(); OBV.cellSig = ""; obScenes(); obFit(); obHelp(); }); }
-function obClose(){ OBV.open = false; }
+function obClose(){ OBV.open = false; obMixer(false); }
+/* il Mixer sopra Orbit (tasto M o MIXER): Orbit resta aperta e continua a suonare */
+function obMixerOn(){ return !!(typeof P !== "undefined" && P.mixer && P.mixer.el.classList.contains("ovl")); }
+function obMixer(show){
+  if(typeof P === "undefined") return;
+  if(show == null) show = !obMixerOn();
+  if(show){
+    if(!S.mods.mixer){ addModule("mixer", true); if(!S.mods.mixer){ obMsg("No room on the board for the Mixer: remove a module first"); return; } obMsg("Mixer added to the board"); }
+    mkPanel("mixer"); const e = P.mixer.el; e.classList.add("open", "ovl"); placePanel("mixer");
+    const b = e.querySelector(".cls"); b.textContent = "× Close"; b.title = "Back to Orbit (M or Esc)"; b.onclick = ()=>obMixer(false);
+    const hk = e.querySelector(".hk"); if(hk) hk.textContent = "M or Esc: back to Orbit";
+  } else if(P.mixer){ const e = P.mixer.el; if(!e.classList.contains("ovl")) return; e.classList.remove("ovl"); if(openK !== "mixer") e.classList.remove("open"); placePanel("mixer");
+    const b = e.querySelector(".cls"); b.textContent = "← Board"; b.title = "Back to the board (Esc)"; b.onclick = closeOpen;
+    const hk = e.querySelector(".hk"); if(hk) hk.textContent = "Esc to go back"; }
+  if(OBV.q) OBV.q("mix").classList.toggle("on", obMixerOn());
+}
 /* tolto dalla board: niente note appese */
 setInterval(()=>{ if(!S.mods.orb && (OB.run || OB.snd.some(m=>m.size))) obStop(); }, 300);
 /* per il ritratto nella casa */
@@ -3272,7 +3297,8 @@ function placePanel(id){
   let r;
   if(FULL(id) || id === "orb") r = {x:10, y:10, w:W - 20, h:H - 20};
   else if(id === "fm"){ const w = Math.min(820, W - 60), h = H - 40; r = {x:(W - w) / 2, y:20, w, h}; }
-  else if(id === "mixer"){ const n = Math.max(1, MIXCH.filter(([m])=>S.mods[m]).length), w = Math.min(1120, W - 60, 140 + n * 150), h = Math.min(640, H - 60); r = {x:(W - w) / 2, y:(H - h) / 2, w, h}; }
+  else if(id === "mixer"){ const n = Math.max(1, MIXCH.filter(([m])=>S.mods[m]).length), w = Math.min(1120, W - 60, 140 + n * 150), h = Math.min(640, H - 60);
+    r = {x:(W - w) / 2, y:p.el.classList.contains("ovl") ? Math.max(10, H - h - 14) : (H - h) / 2, w, h}; } // "ovl": sopra Orbit, in basso
   else if(id === "lp"){ // il Looper si ingrandisce con la finestra (tutta la scheda in scala, come uno strumento a tutta pagina)
     const [w0, h0] = NAT_SIZE.lp, z = Math.max(.6, Math.min((W - 20) / w0, (H - 20 - 32) / (h0 - 32))), w = w0 * z, h = (h0 - 32) * z + 32;
     r = {x:(W - w) / 2, y:(H - h) / 2, w, h}; const bd = p.el.querySelector(".bd"); if(bd) bd.style.zoom = z; }

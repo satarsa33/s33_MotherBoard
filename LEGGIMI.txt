@@ -47,6 +47,10 @@ Novità della 0.23 · ORBIT (sequencer di note a 8 tracce, con scene e brano)
     - ♩ CLICK: un click per battito mentre la board suona, più acuto sul primo della battuta.
       Accanto il livello (trascina; doppio clic: 70%). Il click si sente ma non entra nella
       registrazione WAV della board. Serve il Clock collegato a Orbit.
+  IL MIXER SOPRA ORBIT
+    - Tasto M (o MIXER in alto): il Mixer si apre sopra Orbit, in basso, mentre tutto continua a
+      suonare. Regoli volumi, pan, mute e solo e intanto vedi la piano roll. M di nuovo, Esc o
+      "× Close" per tornare a Orbit. Se nella board il Mixer non c'è, lo aggiunge da solo.
   LE SCENE (in basso)
     - Una colonna (A…H) è una parte del brano: una clip per traccia. Clic sulla lettera: parte la
       scena, sul prossimo battito, battuta o giro di 4 battute (LAUNCH ON). Doppio clic: il nome.
