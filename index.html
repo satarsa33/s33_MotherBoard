@@ -2526,9 +2526,10 @@ function obMidExport(){
     parts.forEach(([s, b0, L])=>{ const c = obClip(s, t); if(!c) return; const cl = c.len * 4, lim = c.len * OB_BAR;
       for(let k = 0; k * cl < L; k++) c.n.forEach(nt=>{ if(nt[0] >= lim) return; const s0 = (b0 + k * cl) * OB_PPQ + nt[0]; if(s0 >= (b0 + L) * OB_PPQ) return;
         const e0 = Math.min(s0 + Math.min(nt[1], lim - nt[0]), (b0 + L) * OB_PPQ); ev.push([s0, 1, [0x90 | ch, nt[2], nt[3]]], [e0, 0, [0x80 | ch, nt[2], 0]]); }); });
-    if(!ev.length) continue;
-    const nm = name(obTrackName(t)); ev.push([0, -1, [0xFF, 0x03, ...obVlq(nm.length), ...nm]]); tracks.push(trk(ev));
+    const nm = name(obTrackName(t)); ev.push([0, -1, [0xFF, 0x03, ...obVlq(nm.length), ...nm]]); tracks.push(ev.length > 1 ? trk(ev) : null);
   }
+  while(tracks.length > 1 && !tracks[tracks.length - 1]) tracks.pop();   // le tracce vuote in mezzo restano, così al reimport ognuna torna al suo posto
+  for(let i = 1; i < tracks.length; i++) if(!tracks[i]){ const nm = name("Track " + i); tracks[i] = trk([[0, -1, [0xFF, 0x03, ...obVlq(nm.length), ...nm]]]); }
   const hd = [0x4D,0x54,0x68,0x64, 0,0,0,6, 0,1, 0, tracks.length, 0, OB_PPQ];
   const bytes = new Uint8Array(hd.concat(...tracks));
   const nm = (obSongOn() ? "song" : "scene " + "ABCDEFGH"[z.ed]);
@@ -2553,17 +2554,20 @@ function obMidParse(buf){
       else if(ty === 0x80 || ty === 0x90){ const o = open.get(k); if(o){ open.delete(k); notes.push([o[0], Math.max(1, t - o[0]), d1, o[1]]); } }
     }
     p = end;
-    if(notes.length) out.push(notes.map(n=>[Math.round(n[0] * OB_PPQ / div), Math.max(1, Math.round(n[1] * OB_PPQ / div)), n[2], n[3]]));
+    // ogni traccia, anche vuota (così le tracce del file restano al loro posto); "end": la fine della traccia
+    out.push({ end:Math.round(t * OB_PPQ / div), n:notes.map(n=>[Math.round(n[0] * OB_PPQ / div), Math.max(1, Math.round(n[1] * OB_PPQ / div)), n[2], n[3]]) });
   }
+  if(fmt === 1 && out.length > 1 && !out[0].n.length) out.shift();   // la prima traccia del tipo 1 è quella del tempo
   return out;
 }
 function obMidImport(file){
   const r = new FileReader();
   r.onload = ()=>{ try{
-      const tr = obMidParse(r.result), z = S.orb; if(!tr.length){ obMsg("No notes in that file"); return; }
+      const tr = obMidParse(r.result), z = S.orb; if(!tr.some(x=>x.n.length)){ obMsg("No notes in that file"); return; }
       obPush(); let t = z.sel, k = 0;
-      tr.forEach(ns=>{ if(t >= OB_NT) return; const lim = 8 * OB_BAR, keep = ns.filter(n=>n[0] < lim);
-        const bars = Math.max(1, Math.min(8, Math.ceil(Math.max(...keep.map(n=>n[0] + n[1])) / OB_BAR)));
+      tr.forEach(x=>{ if(t >= OB_NT) return; const lim = 8 * OB_BAR, keep = x.n.filter(n=>n[0] < lim);
+        if(!keep.length){ t++; return; }   // traccia vuota nel file: quella di Orbit resta com'è
+        const end = Math.max(...keep.map(n=>n[0] + n[1]), Math.min(x.end, lim)), bars = Math.max(1, Math.min(8, Math.ceil(end / OB_BAR - 1e-6)));
         z.clips[z.ed][t] = { len:bars, n:keep.map(n=>[n[0], Math.min(n[1], bars * OB_BAR - n[0]), n[2], n[3]]) }; t++; k++; });
       obEdited(); obFit(); obMsg(k + (k === 1 ? " track" : " tracks") + " imported into scene " + "ABCDEFGH"[z.ed]);
     }catch(e){ obMsg("Could not read the file: " + e.message); } };

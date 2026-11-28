@@ -65,8 +65,11 @@ Novità della 0.23 · ORBIT (sequencer di note a 8 tracce, con scene e brano)
   EXPORT .MID / IMPORT .MID
     - Export: per Logic. In SONG tutto il brano, in SCENES la scena che stai modificando
       (le clip ripetute fino alla durata della scena). Una traccia per traccia, con tempo e nomi.
-    - Import: un file .mid nella scena che stai modificando, dalla traccia scelta in poi
-      (una traccia del file per traccia di Orbit, fino a 8 battute).
+    - Import: qualsiasi file .mid (anche non fatto da Orbit) nella scena che stai modificando,
+      dalla traccia scelta in poi: una traccia del file per traccia di Orbit, fino a 8 battute.
+      Una traccia vuota nel file lascia com'è quella di Orbit, così ogni parte resta al suo posto.
+      La durata della clip è quella della traccia nel file (arrotondata alla battuta).
+      Il tempo del file non conta: Orbit suona al BPM della board.
   Clip, scene e brano si salvano nella sessione e nell'ultima sessione, come gli altri moduli.
 
 Novità della 0.22 · PULSAR
