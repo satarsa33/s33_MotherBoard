@@ -33,13 +33,20 @@ Novità della 0.23 · ORBIT (sequencer di note a 8 tracce, con scene e brano)
     - VEL: la velocity, si dipinge con il mouse. CLEAR svuota la clip. ⌘Z annulla, ⇧⌘Z ripete.
     - La tastiera a sinistra fa sentire la nota. Barra spaziatrice: Play/Stop anche da qui.
   REC e STEP (dalla tastiera MIDI)
-    - REC: registra a tempo. Da fermo resta in attesa (lampeggia): appena suoni, parte la board
-      (come con Play) e la tua prima nota è l'inizio della clip. Se la board sta già suonando,
-      registra subito. Quello che suoni entra nella clip della traccia scelta, giro dopo giro,
-      quantizzato come dice QUANT (OFF: com'è suonato). Stop per finire.
-      Se il Clock segue Logic, la board non può partire da sola: fai partire Logic e poi suona.
+    - REC: registra a tempo. Da fermo fa una battuta di conteggio (quattro click, il primo più
+      acuto, al tempo della board; sul contatore PRE 1…4), poi parte la board e Orbit registra.
+      Una nota suonata nell'ultimo mezzo battito del conteggio vale come l'inizio della clip.
+      Se la board sta già suonando, registra subito. Quello che suoni entra nella clip della
+      traccia scelta, giro dopo giro, quantizzato come dice QUANT (OFF: com'è suonato), e si vede
+      nella piano roll mentre lo suoni (la nota cresce, bordata di rosso). Stop per finire;
+      REC di nuovo durante il conteggio lo annulla.
+      Se il Clock segue Logic, niente conteggio: fai partire Logic e Orbit registra.
     - STEP: passo per passo, da fermo. Ogni nota va sul passo dopo (la linea rossa); i tasti
       premuti insieme fanno un accordo sullo stesso passo. Il passo è quello di GRID.
+  CLICK (il metronomo)
+    - ♩ CLICK: un click per battito mentre la board suona, più acuto sul primo della battuta.
+      Accanto il livello (trascina; doppio clic: 70%). Il click si sente ma non entra nella
+      registrazione WAV della board. Serve il Clock collegato a Orbit.
   LE SCENE (in basso)
     - Una colonna (A…H) è una parte del brano: una clip per traccia. Clic sulla lettera: parte la
       scena, sul prossimo battito, battuta o giro di 4 battute (LAUNCH ON). Doppio clic: il nome.

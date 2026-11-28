@@ -2312,7 +2312,7 @@ const OB_CHORDS = { triad:["TRIAD",[0,2,4]], seventh:["7TH",[0,2,4,6]], ninth:["
 const OB_NN = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
 const obName = n=>OB_NN[n % 12] + (Math.floor(n / 12) - 1);
 function obDefaults(){
-  return { v:1, grid:24, swing:50, key:0, scale:"major", lock:false, quant:24, rec:false, step:false, launch:4, mode:"scenes", end:"stop",
+  return { v:1, grid:24, swing:50, key:0, scale:"major", lock:false, quant:24, rec:false, step:false, click:false, clickVol:70, launch:4, mode:"scenes", end:"stop",
     sel:0, ed:0, cur:0, nlen:4, chordT:"triad", ghost:-1, fold:false, songSel:0, songStart:0,
     tracks:Array.from({length:OB_NT}, ()=>({ name:"", ch:1, mute:false, solo:false })),
     scenes:Array.from({length:OB_NS}, ()=>({ name:"" })),
@@ -2335,7 +2335,7 @@ function obDefaults(){
 S33mods.orb.midiInput = { onmidimessage:e=>obIn(Array.from(e.data), null) };
 
 /* ===== motore ===== */
-const OB = { run:false, ended:false, cur:0, sceneStart:0, songI:0, schedTo:0, q:null, offs:[], snd:Array.from({length:OB_NT}, ()=>new Map()),
+const OB = { pre:null, clickTo:null, run:false, ended:false, cur:0, sceneStart:0, songI:0, schedTo:0, q:null, offs:[], snd:Array.from({length:OB_NT}, ()=>new Map()),
   hit:Array(OB_NT).fill(0), recHeld:new Map(), stepHeld:new Set(), stepCur:0, undo:[], redo:[], ver:0 };
 const obClip = (s, t)=>S.orb.clips[s] && S.orb.clips[s][t];
 function obSceneBars(s){ let m = 0; for(let t = 0; t < OB_NT; t++){ const c = obClip(s, t); if(c) m = Math.max(m, c.len); } return m || 4; }
@@ -2352,13 +2352,13 @@ function obFlushTrack(t){ OB.offs = OB.offs.filter(o=>o.t !== t || (obSendOff(t,
 function obFlush(){ for(let t = 0; t < OB_NT; t++) obFlushTrack(t); OB.offs = []; }
 function obStart(){
   const z = S.orb, pos = clkPos(ctx.currentTime);
-  OB.run = true; OB.ended = false; OB.q = null;
+  OB.run = true; OB.ended = false; OB.q = null; OB.clickTo = null;
   OB.sceneStart = pos < .25 ? 0 : Math.ceil(pos / 4 - 1e-6) * 4; OB.schedTo = OB.sceneStart;
   if(obSongOn()){ OB.songI = Math.min(z.songStart || 0, z.song.length - 1); OB.cur = z.song[OB.songI].s; }
   else OB.cur = z.cur;
   setTimeout(obRefresh, 0);
 }
-function obStop(){ OB.run = false; OB.q = null; obFlush(); OB.recHeld.clear(); obRefresh(); obDrawRoll(); }
+function obStop(){ OB.run = false; OB.q = null; OB.clickTo = null; obFlush(); OB.recHeld.clear(); obRefresh(); obDrawRoll(); }
 S33mods.orb.onTransport = run=>{ if(!S.mods.orb) return; if(run){ if(!OB.run) obStart(); } else if(OB.run) obStop(); };
 /* le note di una traccia tra i battiti a e b (assoluti) */
 function obPlaySeg(a, b){
@@ -2384,6 +2384,8 @@ function obTick(){
   if(!obLive()){ if(OB.run) obStop(); return; }
   if(!OB.run) obStart();
   const now = ctx.currentTime, hz = now + .12, to = clkPos(hz), z = S.orb;
+  if(z.click){ let k = OB.clickTo == null ? Math.max(0, Math.ceil(clkPos(now) - 1e-6)) : OB.clickTo; for(; k < to; k++) if(k >= 0) obClickAt(obT(k), k % 4 === 0); OB.clickTo = k; }
+  else OB.clickTo = null;
   // le note da spegnere
   if(OB.offs.length){ const keep = []; for(const o of OB.offs){ if(o.at < hz) obSendOff(o.t, o.n, o.at); else keep.push(o); } OB.offs = keep; }
   let from = Math.max(OB.schedTo, OB.sceneStart);
@@ -2435,26 +2437,46 @@ function obIn(d, at){
   if(z.step && !OB.run){ obStepIn(n, on, d[2]); return; }
   if(!z.rec) return;
   if(!OB.run || OB.ended){
-    if(!on || !ctx) return;
-    if(!S.mods.orb || !clockConnected("orb")){ obMsg("REC: connect the Clock to CLK"); return; }
-    if(CLK.src){ obMsg("REC: the Clock follows Logic · start Logic, then play"); return; }
-    if(CLK.running) return;
-    if(!obSongOn()){ z.cur = z.ed; OB.cur = z.ed; }
-    clockStart(ctx.currentTime + .005);            // parte tutta la board, da questa nota
-    if(!OB.run) return;
-    OB.recHeld.set(n, { b:OB.sceneStart, v:d[2], s:OB.cur, start:OB.sceneStart }); obRefresh(); return;
+    if(!OB.pre || !ctx) return;
+    // durante il conteggio: una nota suonata nell'ultimo mezzo battito vale come l'inizio della clip
+    const tt = at != null ? at - S.midiLat / 1000 : ctx.currentTime, spb = 60 / CLK.bpm;
+    if(on){ if(tt >= OB.pre.end - spb / 2) OB.recHeld.set(n, { b:0, v:d[2], s:obSongOn() ? z.song[Math.min(z.songStart || 0, z.song.length - 1)].s : z.ed, start:0 }); return; }
+    const h = OB.recHeld.get(n); if(h){ OB.recHeld.delete(n); obAddRec(h.s, 0, z.quant || 24, n, h.v); } return;
   }
   const tt = (at != null ? at - S.midiLat / 1000 : ctx.currentTime), b = clkPos(tt);
   if(on){ OB.recHeld.set(n, { b, v:d[2], s:OB.cur, start:OB.sceneStart }); return; }
   const h = OB.recHeld.get(n); if(!h) return; OB.recHeld.delete(n);
-  let c = obClip(h.s, z.sel); obPush(); if(!c) c = z.clips[h.s][z.sel] = { len:z.nlen, n:[] };
-  const lim = c.len * OB_BAR, q = z.quant;
-  let t = Math.round((h.b - h.start) * OB_PPQ), du = Math.max(1, Math.round((b - h.b) * OB_PPQ));
-  if(t < 0 && t > -OB_PPQ / 2) t = 0;              // gli accordi suonati insieme alla nota che fa partire
+  let t = Math.round((h.b - h.start) * OB_PPQ), du = Math.max(1, Math.round((b - h.b) * OB_PPQ)), q = z.quant;
+  if(t < 0 && t > -OB_PPQ / 2) t = 0;              // suonata appena prima dell'inizio: vale come l'inizio
   if(q){ t = Math.round(t / q) * q; du = Math.max(q, Math.round(du / q) * q); }
-  t = ((t % lim) + lim) % lim; du = Math.min(du, lim);
-  c.n.push([t, du, n, h.v]); obEdited();
+  obAddRec(h.s, t, du, n, h.v);
 }
+function obAddRec(s, t, du, n, v){
+  const z = S.orb; let c = obClip(s, z.sel); obPush(); if(!c) c = z.clips[s][z.sel] = { len:z.nlen, n:[] };
+  const lim = c.len * OB_BAR; t = ((t % lim) + lim) % lim; du = Math.min(du, lim);
+  c.n.push([t, du, n, v]); obEdited();
+}
+/* ===== metronomo (CLICK) e conteggio di una battuta prima di REC =====
+   Il click va dopo il limiter dell'Output: si sente ma non entra nelle registrazioni WAV della board. */
+let obBusN = null;
+function obBus(){ if(!ctx) return null; if(!obBusN) obBusN = ctx.createGain();
+  const dst = (typeof outVol !== "undefined" && outVol) || ctx.destination;
+  if(obBusN._d !== dst){ try{ obBusN.disconnect(); }catch(e){} obBusN.connect(dst); obBusN._d = dst; }
+  obBusN.gain.value = Math.pow(S.orb.clickVol / 100, 1.5); return obBusN; }
+function obClickAt(t, acc){ const b = obBus(); if(!b) return null; t = Math.max(t, ctx.currentTime);
+  const o = ctx.createOscillator(), g = ctx.createGain(); o.type = "triangle"; o.frequency.value = acc ? 1760 : 1175;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(acc ? .9 : .55, t + .002); g.gain.exponentialRampToValueAtTime(.001, t + .05);
+  o.connect(g); g.connect(b); o.start(t); o.stop(t + .06); return o; }
+function obPreStart(){
+  if(!ctx) return; const spb = 60 / CLK.bpm, t0 = ctx.currentTime + .08, end = t0 + 4 * spb;
+  OB.pre = { t0, end, osc:[0, 1, 2, 3].map(i=>obClickAt(t0 + i * spb, i === 0)),
+    tm:setTimeout(()=>{ const p = OB.pre; OB.pre = null; if(!p) return;
+      if(!S.orb.rec || CLK.running || !S.mods.orb){ obRefresh(); return; }
+      if(!obSongOn()){ S.orb.cur = S.orb.ed; OB.cur = S.orb.ed; }
+      clockStart(p.end); obRefresh(); }, Math.max(0, (end - ctx.currentTime - .15) * 1000)) };
+  obRefresh();
+}
+function obPreCancel(){ const p = OB.pre; if(!p) return; OB.pre = null; clearTimeout(p.tm); p.osc.forEach(o=>{ try{ o && o.stop(); }catch(e){} }); OB.recHeld.clear(); }
 /* passo per passo, da fermo (accordi: i tasti premuti insieme vanno sullo stesso passo) */
 function obStepIn(n, on, v){
   const z = S.orb, s = z.ed;
@@ -2470,7 +2492,7 @@ function obUndo(redo){
   b.push(JSON.stringify(S.orb.clips)); S.orb.clips = JSON.parse(a.pop()); OBV.sel.clear(); obEdited();
 }
 let obSaveT = 0;
-function obEdited(){ OB.ver++; clearTimeout(obSaveT); obSaveT = setTimeout(save, 200); obRefresh(); }
+function obEdited(){ OB.ver++; clearTimeout(obSaveT); obSaveT = setTimeout(save, 200); obRefresh(); obDrawRoll(); }
 
 /* ===== accordi e scala ===== */
 const obScale = ()=>OB_SCALES[S.orb.scale] || null;
@@ -2652,10 +2674,11 @@ function obUIBuild(bd){
     <div class="ob-ctr"><b data-o="ctr">001.1.1</b><small>BAR<br>BEAT<br>16TH</small></div>
     <div class="ob-g"><span class="ob-cap">GRID</span><div class="ob-seg" data-o="gsel">${OB_GRIDS.map(([l, v])=>`<button data-v="${v}">${l}</button>`).join("")}</div></div>
     <div class="ob-g"><span class="ob-cap">SWING</span><span class="ob-val" data-o="swing" title="Drag up or down · double-click: none">50%</span></div>
+    <div class="ob-g"><span class="ob-cap">CLICK</span><div style="display:flex;gap:3px"><button data-o="click" title="Metronome on every beat while the board plays (it is not recorded)">♩ CLICK</button><span class="ob-val" data-o="clickv" title="Click level · drag up or down · double-click: 70%">70%</span></div></div>
     <div class="ob-g"><span class="ob-cap">SCALE</span><div style="display:flex;gap:3px"><select data-o="key" title="Key">${OB_NN.map((n, i)=>`<option value="${i}">${n}</option>`).join("")}</select><select data-o="scale" title="Scale: the CHORD tool builds the chords of this scale">${sc}</select><button data-o="lock" title="Notes are drawn only inside the scale">LOCK</button></div></div>
     <span class="ob-nc" data-o="nc"></span>
     <span class="ob-sp"></span>
-    <div class="ob-g"><span class="ob-cap">RECORD FROM MIDI IN</span><div style="display:flex;gap:4px"><button class="ob-rec" data-o="rec" title="Record in time: when stopped, the first note you play starts the board (Play) · the notes go into the selected clip, loop after loop">● REC</button><button class="ob-stp" data-o="step" title="Step input (when stopped): each note goes on the next step, keys held together make a chord">STEP</button><select data-o="quant" title="Quantize what you record"><option value="0">QUANT OFF</option>${OB_GRIDS.map(([l, v])=>`<option value="${v}">QUANT ${l}</option>`).join("")}</select></div></div>
+    <div class="ob-g"><span class="ob-cap">RECORD FROM MIDI IN</span><div style="display:flex;gap:4px"><button class="ob-rec" data-o="rec" title="Record in time: when stopped, one bar of count-in, then the board starts · the notes go into the selected clip, loop after loop">● REC</button><button class="ob-stp" data-o="step" title="Step input (when stopped): each note goes on the next step, keys held together make a chord">STEP</button><select data-o="quant" title="Quantize what you record"><option value="0">QUANT OFF</option>${OB_GRIDS.map(([l, v])=>`<option value="${v}">QUANT ${l}</option>`).join("")}</select></div></div>
     <div class="ob-g"><span class="ob-cap">EDIT</span><div style="display:flex;gap:4px"><button data-o="undo" title="Undo (⌘Z)">↶ UNDO</button><button data-o="redo" title="Redo (⇧⌘Z)">↷</button></div></div>
   </div>
   <div class="ob-body">
@@ -2731,8 +2754,18 @@ function obWire(){
   q("scale").onchange = e=>{ z().scale = e.target.value; save(); obRefresh(); obDrawRoll(); };
   q("lock").onclick = ()=>{ z().lock = !z().lock; save(); obRefresh(); obDrawRoll(); };
   q("rec").onclick = ()=>{ z().rec = !z().rec; if(z().rec) z().step = false; OB.recHeld.clear(); OB.stepHeld.clear();
-    if(z().rec && !OB.run) obMsg("REC is armed: start playing, the board starts with your first note"); save(); obRefresh(); obDrawRoll(); };
-  q("step").onclick = ()=>{ z().step = !z().step; if(z().step){ z().rec = false; OB.stepCur = 0; obMsg("Step input: each note you play goes on the next step (the red line) · chords too · works when stopped"); }
+    if(!z().rec) obPreCancel();
+    else if(!CLK.running){
+      if(!S.mods.orb || !clockConnected("orb")) obMsg("REC: connect the Clock to CLK");
+      else if(CLK.src) obMsg("REC is armed: start Logic, Orbit records as soon as it plays");
+      else { obPreStart(); obMsg("One bar of count-in, then the board starts and Orbit records"); } }
+    save(); obRefresh(); obDrawRoll(); };
+  q("click").onclick = ()=>{ z().click = !z().click; OB.clickTo = null; save(); obRefresh(); };
+  const cv2 = q("clickv"); let cy = null, c0 = 70;
+  cv2.onpointerdown = e=>{ cy = e.clientY; c0 = z().clickVol; cv2.setPointerCapture(e.pointerId); };
+  cv2.onpointermove = e=>{ if(cy == null) return; z().clickVol = Math.max(0, Math.min(100, Math.round(c0 + (cy - e.clientY) / 2))); obRefresh(); };
+  cv2.onpointerup = ()=>{ cy = null; save(); }; cv2.ondblclick = ()=>{ z().clickVol = 70; save(); obRefresh(); };
+  q("step").onclick = ()=>{ z().step = !z().step; if(z().step){ z().rec = false; obPreCancel(); OB.stepCur = 0; obMsg("Step input: each note you play goes on the next step (the red line) · chords too · works when stopped"); }
     OB.stepHeld.clear(); save(); obRefresh(); obDrawRoll(); };
   q("quant").onchange = e=>{ z().quant = +e.target.value; save(); };
   q("undo").onclick = ()=>obUndo(false); q("redo").onclick = ()=>obUndo(true);
@@ -2761,7 +2794,7 @@ function obRefresh(){
   on("gsel", z.grid); on("launch", z.launch); on("mode", z.mode); on("end", z.end); on("tool", OBV.tool);
   const c = obClip(z.ed, z.sel); on("len", c ? c.len : z.nlen);
   q("swing").textContent = z.swing + "%"; q("key").value = String(z.key); q("scale").value = z.scale;
-  q("lock").classList.toggle("on", z.lock); q("rec").classList.toggle("on", z.rec); q("rec").classList.toggle("wait", z.rec && !OB.run); q("step").classList.toggle("on", !!z.step); q("quant").value = String(z.quant);
+  q("lock").classList.toggle("on", z.lock); q("rec").classList.toggle("on", z.rec); q("rec").classList.toggle("wait", !!OB.pre); q("click").classList.toggle("on", !!z.click); q("clickv").textContent = z.clickVol + "%"; q("step").classList.toggle("on", !!z.step); q("quant").value = String(z.quant);
   q("chord").classList.toggle("on", OBV.chord); q("chordT").value = z.chordT; q("fold").classList.toggle("on", z.fold);
   q("undo").disabled = !OB.undo.length; q("redo").disabled = !OB.redo.length;
   q("nc").textContent = S.mods.orb && !clockConnected("orb") ? "CONNECT THE CLOCK TO CLK" : "";
@@ -2853,7 +2886,8 @@ function obLive2(){
   const z = S.orb, q = OBV.q, run = OB.run && ctx;
   const pos = run ? Math.max(0, clkPos(ctx.currentTime)) : 0, rel = run ? Math.max(0, pos - OB.sceneStart) : 0;
   const t = run ? String(Math.floor(pos / 4) + 1).padStart(3, "0") + "." + (Math.floor(pos) % 4 + 1) + "." + (Math.floor(pos * 4) % 4 + 1) : "---.-.-";
-  if(q("ctr").textContent !== t) q("ctr").textContent = t;
+  let tc = t; if(OB.pre && ctx){ const k = Math.floor((ctx.currentTime - OB.pre.t0) / (60 / CLK.bpm)) + 1; tc = "PRE " + Math.max(1, Math.min(4, k)); }
+  if(q("ctr").textContent !== tc) q("ctr").textContent = tc;
   let total = 0; z.song.forEach(c=>total += obSceneBars(c.s) * c.r);
   let p = "";
   if(z.song.length){ const sec = total * 4 * 60 / CLK.bpm, mm = s=>Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
@@ -2947,8 +2981,14 @@ function obDrawVel(g){
 function obOverlay(){
   if(!OBV.open || !OBV.ov || !OBV.ov._w){ requestAnimationFrame(obOverlay); return; }
   const X = OBV.ovX, W = OBV.ov._w, H = OBV.ov._h, z = S.orb; X.clearRect(0, 0, W, H);
-  if(OB.run && !OB.ended && ctx && OB.cur === z.ed){ const c = obCur(); if(c){ const g = obGeom(), cl = c.len * 4, rel = clkPos(ctx.currentTime) - OB.sceneStart;
-    if(rel >= 0){ const x = g.x(((rel % cl) + cl) % cl * OB_PPQ); X.fillStyle = "#ffffff"; X.shadowColor = "#fff"; X.shadowBlur = 8; X.fillRect(x, 0, 2, H); X.shadowBlur = 0; } } }
+  if(OB.run && !OB.ended && ctx && OB.cur === z.ed){ const c = obCur(), g = obGeom(), cl = (c ? c.len : z.nlen) * 4, now = clkPos(ctx.currentTime), rel = now - OB.sceneStart;
+    if(rel >= 0){ const x = g.x(((rel % cl) + cl) % cl * OB_PPQ); X.fillStyle = "#ffffff"; X.shadowColor = "#fff"; X.shadowBlur = 8; X.fillRect(x, 0, 2, H); X.shadowBlur = 0; }
+    // le note che stai suonando, mentre crescono
+    if(z.rec && OB.recHeld.size){ const L = cl * OB_PPQ;
+      OB.recHeld.forEach((h, n)=>{ if(h.s !== z.ed) return; const i = g.rows.indexOf(n); if(i < 0) return;
+        const r0 = Math.round((h.b - h.start) * OB_PPQ), t0 = r0 < 0 && r0 > -OB_PPQ / 2 ? 0 : ((r0 % L) + L) % L, du = Math.min(L, Math.max(4, (now - (r0 < 0 && t0 === 0 ? h.start : h.b)) * OB_PPQ)), y = g.y(i) + 1;
+        const seg = (a, b)=>{ const xa = g.x(a), w = Math.max(3, g.x(b) - xa); X.fillStyle = OB_COL[z.sel]; X.globalAlpha = .85; X.fillRect(xa, y, w, OB_RH - 2); X.globalAlpha = 1; X.strokeStyle = "#e2402f"; X.lineWidth = 1.5; X.strokeRect(xa + .5, y + .5, w - 1, OB_RH - 3); };
+        if(t0 + du <= L) seg(t0, t0 + du); else { seg(t0, L); seg(0, t0 + du - L); } }); } }
   if(OB.snd[z.sel].size && OBV.keys._w) obDrawKeys(obGeom()); else if(OBV.kdirty) obDrawKeys(obGeom());
   OBV.kdirty = OB.snd[z.sel].size > 0;
   requestAnimationFrame(obOverlay);
