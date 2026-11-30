@@ -508,7 +508,7 @@ button:hover{border-color:#5a5750}
 </head>
 <body>
 <div id="fp">
-  <span class="lg">S33 — <b>MOTHER</b> BOARD<small class="ver" title="Versione della Mother Board">v0.23</small></span>
+  <span class="lg">S33 — <b>MOTHER</b> BOARD<small class="ver" title="Versione della Mother Board">v0.24</small></span>
   <button id="go" title="Start the audio engine">Start audio</button><span id="st"></span>
   <span id="load" title="Audio dropouts" hidden><i></i><b>Load</b></span>
   <span class="sep"></span>
@@ -572,9 +572,10 @@ const DEFS = {
   chord:{ name:"Chords", c:"#c58cf0", ports:[{p:"in",dir:"in",t:"midi",l:"MIDI"},{p:"clkIn",dir:"in",t:"clock",l:"CLK"},{p:"out",dir:"out",t:"midi",l:"CHORD"},{p:"bass",dir:"out",t:"midi",l:"BASS"}], ui:chordUI },
   lp:   { name:"Looper", c:"#f08a24", ports:[{p:"in1",dir:"in",t:"audio",l:"IN 1"},{p:"in2",dir:"in",t:"audio",l:"IN 2"},{p:"in3",dir:"in",t:"audio",l:"IN 3"},{p:"in4",dir:"in",t:"audio",l:"IN 4"},{p:"clkIn",dir:"in",t:"clock",l:"CLK"},{p:"out",dir:"out",t:"audio",l:"OUT"}], ui:lpUIBuild },
   ain:  { name:"Audio In", c:"#5fb8a0", ports:[{p:"out",dir:"out",t:"audio",l:"OUT"}], ui:ainUIBuild },
-  orb:  { name:"Orbit", c:"#a57ddc", ports:[{p:"in",dir:"in",t:"midi",l:"MIDI"},{p:"clkIn",dir:"in",t:"clock",l:"CLK"}].concat([1,2,3,4,5,6,7,8].map(i=>({p:"t" + i, dir:"out", t:"midi", l:String(i)}))), ui:obUIBuild }
+  orb:  { name:"Orbit", c:"#a57ddc", ports:[{p:"in",dir:"in",t:"midi",l:"MIDI"},{p:"clkIn",dir:"in",t:"clock",l:"CLK"}].concat([1,2,3,4,5,6,7,8].map(i=>({p:"t" + i, dir:"out", t:"midi", l:String(i)}))), ui:obUIBuild },
+  ms:   { name:"Master", c:"#3d74c2", ports:[{p:"sc",dir:"in",t:"audio",l:"SC"},{p:"midi",dir:"in",t:"midi",l:"MIDI"},{p:"clkIn",dir:"in",t:"clock",l:"CLK"}], ui:msUIBuild }
 };
-const ORDER = ["midi","midi2","split","chord","orb","lp","ain","clock","mixer","tc","sb","dm","no","vg","ac","hx","bm","jsb","gr","fm","outm","mout"];
+const ORDER = ["midi","midi2","split","chord","orb","lp","ain","ms","clock","mixer","tc","sb","dm","no","vg","ac","hx","bm","jsb","gr","fm","outm","mout"];
 const DEFAULT_CABLES = [
   {a:{m:"midi",p:"midiOut"}, b:{m:"tc",p:"midiIn"}},
   {a:{m:"clock",p:"clkOut"}, b:{m:"tc",p:"clkIn"}},
@@ -639,6 +640,7 @@ async function boardStart(){
   { const bm = S33mods.bm; bm.dr = ctx.createGain(); bm.bs = ctx.createGain(); }
   buildOutput(); buildMixerAudio();
   await ctx.audioWorklet.addModule("data:text/javascript;charset=utf-8," + encodeURIComponent(REC_WORKLET));
+  await msInit();
   S.cables.forEach(c=>{ if(c.t === "audio" || portOf(c.a).t === "audio") audioLink(c, true); });
   initMidi(); loadMeter();
   go.textContent = "Audio on"; go.classList.add("on"); st.textContent = "Running · " + ctx.sampleRate/1000 + " kHz";
@@ -712,6 +714,7 @@ function midiSend(from, data, at, port){
     if(c.b.m === "split"){ splitIn(data, at); return; }
     if(c.b.m === "chord"){ chordIn(Array.from(data), at); return; }
     if(c.b.m === "orb"){ obIn(Array.from(data), at); return; }
+    if(c.b.m === "ms"){ msMidi(Array.from(data), at); return; }
     if(c.b.m === "fm"){ fmSend(data, at); return; }
     const inp = S33mods[c.b.m].midiInput; if(!inp || !inp.onmidimessage) return;
     atTime(at, ()=>{ try{ inp.onmidimessage({data:new Uint8Array(data), target:inp, timeStamp:performance.now()}); }catch(e){ console.warn(e); } });
@@ -1425,7 +1428,7 @@ function clockUI(bd){
    Un canale per strumento: il fader regola l'uscita dello strumento, ovunque sia collegata.
    Solo: restano udibili gli strumenti in solo e quelli sulla loro catena (prima e dopo, via cavi audio). */
 const MIXCH = [["tc","Twin Core","TWIN"],["no","Nostos One","NOST"],["vg","Vega","VEGA"],["ac","Acid","ACID"],["hx","Hexa","HEXA"],["bm","Pulsar","PULS"],["lp","Looper","LOOP"],["ain","Audio In","IN"],["jsb","JSB","JSB"],["dm","Drums","DRUM"],["gr","Granular","GRAN"],["fm","FM-1","FM-1"],["sb","Stompbox","STOMP"]];
-const MXDEF = {v:80, m:false, s:false, pan:0, send:0};
+const MXDEF = {v:80, m:false, s:false, pan:0, send:0, duck:0};
 if(!S.mix) S.mix = {};
 MIXCH.forEach(([id])=>{ S.mix[id] = Object.assign({}, MXDEF, S.mix[id] || {}); });
 const mxUI = {};
@@ -1454,11 +1457,12 @@ function mixApply(){
       if(m.send) mxSet(m.send.gain, Math.pow(c.send / 100, 2)); }
     const u = mxUI[id]; if(u){ u.db.textContent = fmtDb(d); u.m.classList.toggle("on", c.m); u.s.classList.toggle("on", c.s); u.ch.classList.toggle("off", !on); }
   });
+  msDuckApply();
 }
 let mxAn = {};
 function buildMixerAudio(){
   MIXCH.forEach(([id])=>{ const m = S33mods[id];
-    m.pan = ctx.createStereoPanner(); m.out.connect(m.pan); m.post = m.pan;
+    m.pan = ctx.createStereoPanner(); m.duck = ctx.createGain(); m.out.connect(m.duck); m.duck.connect(m.pan); m.post = m.pan;   // duck: lo abbassa il Master
     m.send = ctx.createGain(); m.send.gain.value = 0; m.post.connect(m.send); m.send.connect(S33mods.mixer.out);
     const a = ctx.createAnalyser(); a.fftSize = 1024; m.post.connect(a); mxAn[id] = a; });
   mixApply();
@@ -1508,6 +1512,7 @@ function mixerUI(bd){
     miniKnob(kns, {label:"PAN", title:"Pan · double-click: centre", min:-100, max:100, zero:0, get:()=>c.pan, set:v=>{ c.pan = v; },
       fmt:v=>v === 0 ? "C" : (v < 0 ? "L" : "R") + Math.abs(v)});
     miniKnob(kns, {label:"SND", title:"Send to the Mixer's SEND jack, after the fader · double-click: 0", min:0, max:100, zero:0, get:()=>c.send, set:v=>{ c.send = v; }, fmt:v=>v + "%"});
+    miniKnob(kns, {label:"DCK", title:"Duck: how much this channel drops at each hit of the Master's DUCK (needs the Master) · double-click: 0", min:0, max:100, zero:0, get:()=>c.duck || 0, set:v=>{ c.duck = v; }, fmt:v=>v + "%"});
     const place = ()=>{ cap.style.top = (100 - c.v) + "%"; };
     const setV = v=>{ c.v = Math.round(Math.max(0, Math.min(100, v)) * 10) / 10; place(); mixApply(); save(); };
     const vAt = y=>{ const r = lane.getBoundingClientRect(); return (1 - (y - r.top) / r.height) * 100; };
@@ -1643,7 +1648,7 @@ function buildOutput(){
   const lim = outTap = ctx.createDynamicsCompressor();
   lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12;
   outVol = ctx.createGain(); outVol.gain.value = volSlider.value / 100;
-  m.in.connect(lim); lim.connect(outVol); outVol.connect(ctx.destination);
+  msInsert(m, lim); lim.connect(outVol);   // Output.in → Master → limiter fisso outVol.connect(ctx.destination);
   const sp = ctx.createChannelSplitter(2); outVol.connect(sp);
   anL = ctx.createAnalyser(); anR = ctx.createAnalyser(); anL.fftSize = anR.fftSize = 1024;
   sp.connect(anL, 0); sp.connect(anR, 1);
@@ -3121,7 +3126,7 @@ function obMixer(show){
     if(!S.mods.mixer){ addModule("mixer", true); if(!S.mods.mixer){ obMsg("No room on the board for the Mixer: remove a module first"); return; } obMsg("Mixer added to the board"); }
     mkPanel("mixer"); const e = P.mixer.el; e.classList.add("open", "ovl"); placePanel("mixer");
     const b = e.querySelector(".cls"); b.textContent = "× Close"; b.title = "Back to Orbit (M or Esc)"; b.onclick = ()=>obMixer(false);
-    const hk = e.querySelector(".hk"); if(hk) hk.textContent = "M or Esc: back to Orbit";
+    const hk = e.querySelector(".hk"); if(hk) hk.textContent = "M or Esc: back";
   } else if(P.mixer){ const e = P.mixer.el; if(!e.classList.contains("ovl")) return; e.classList.remove("ovl"); if(openK !== "mixer") e.classList.remove("open"); placePanel("mixer");
     const b = e.querySelector(".cls"); b.textContent = "← Board"; b.title = "Back to the board (Esc)"; b.onclick = closeOpen;
     const hk = e.querySelector(".hk"); if(hk) hk.textContent = "Esc to go back"; }
@@ -3132,6 +3137,496 @@ setInterval(()=>{ if(!S.mods.orb && (OB.run || OB.snd.some(m=>m.size))) obStop()
 /* per il ritratto nella casa */
 function obView(){ const z = S.orb, s = OB.run && !OB.ended ? OB.cur : z.ed, pos = OB.run && ctx ? clkPos(ctx.currentTime) - OB.sceneStart : -1;
   return { s, run:OB.run && !OB.ended, pos, song:obSongOn(), songI:OB.songI, clips:z.clips[s] }; }
+
+/* ===== Master: il canale master della board (EQ → Glue → Limit) e il Duck sui canali del Mixer =====
+   Tutto quello che arriva all'Output passa dal Master, se il modulo è nella board: Output.in → EQ → Glue → Limit → limiter fisso → volume.
+   Con il Master presente e LIMIT acceso, il limiter fisso dell'Output si fa trasparente (l'ultima parola è del Master);
+   torna da solo con BYPASS, con LIMIT spento o togliendo il modulo.
+   Il Duck abbassa i canali del Mixer secondo la loro manopola DUCK, a ogni colpo: cassa vera (SC), nota MIDI o battito del Clock.
+   Il motore sta in due worklet: "s33-master" (compressore, limiter con anticipo di 1,5 ms, misure LUFS) e "s33-duck" (l'inviluppo). */
+const MS_WORKLET = `
+class S33Master extends AudioWorkletProcessor{
+  constructor(){ super(); const fs=sampleRate; this.fs=fs;
+    this.p={gOn:1,thr:-14,ratio:2,att:10,rel:150,auto:1,make:0,mix:100,lOn:1,drive:0,ceil:-1};
+    this.L=Math.max(8,Math.round(fs*0.0015)); this.dl=new Float32Array(this.L); this.dr=new Float32Array(this.L); this.ti=new Float32Array(this.L); this.ri=new Float32Array(this.L);
+    this.w=0; this.rsum=this.L; this.ri.fill(1); this.ti.fill(1); this.r=1; this.env=0; this.grc=0; this.grl=0; this.pk=0;
+    // K-weighting (ITU-R BS.1770), per la frequenza di campionamento corrente
+    let K=Math.tan(Math.PI*1681.974450955533/fs), Vh=Math.pow(10,3.999843853973347/20), Vb=Math.pow(Vh,0.4996667741545416), Q=0.7071752369554196, a0=1+K/Q+K*K;
+    this.k1=[(Vh+Vb*K/Q+K*K)/a0, 2*(K*K-Vh)/a0, (Vh-Vb*K/Q+K*K)/a0, 2*(K*K-1)/a0, (1-K/Q+K*K)/a0];
+    K=Math.tan(Math.PI*38.13547087602444/fs); Q=0.5003270373238773; a0=1+K/Q+K*K;
+    this.k2=[1,-2,1, 2*(K*K-1)/a0, (1-K/Q+K*K)/a0];
+    this.z=[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]]; this.acc=0; this.cnt=0; this.blk=Math.round(fs/10); this.blocks=[]; this.gated=[]; this.tick=0;
+    this.port.onmessage=e=>{ const m=e.data; if(m.p) Object.assign(this.p,m.p); if(m.reset){ this.gated=[]; } };
+  }
+  kw(x,ch){ const a=this.k1,b=this.k2,z=this.z[ch],zz=this.z[ch+2];
+    let y=a[0]*x+z[0]; z[0]=a[1]*x-a[3]*y+z[1]; z[1]=a[2]*x-a[4]*y;
+    let u=b[0]*y+zz[0]; zz[0]=b[1]*y-b[3]*u+zz[1]; zz[1]=b[2]*y-b[4]*u; return u; }
+  process(inputs,outputs){
+    const inp=inputs[0]||[], out=outputs[0], il=inp[0], ir=inp[1]||inp[0], ol=out[0], or=out[1]||out[0], N=ol.length, p=this.p, fs=this.fs, L=this.L;
+    const aA=Math.exp(-1/(fs*Math.max(0.1,p.att)/1000)), thr=p.thr, ratio=Math.max(1,p.ratio), knee=6, mk=Math.pow(10,p.make/20), mix=p.mix/100;
+    const drv=p.lOn?Math.pow(10,p.drive/20):1, ceil=Math.pow(10,p.ceil/20), cr=1-Math.exp(-1/(fs*0.08));
+    for(let i=0;i<N;i++){
+      let l=il?il[i]:0, r=ir?ir[i]:0;
+      // GLUE: compressore in dB, stereo collegato, ginocchio morbido
+      if(p.gOn){ const x=Math.max(Math.abs(l),Math.abs(r)), xd=20*Math.log10(x+1e-9), o=xd-thr; let gc=0;
+        if(2*o<-knee) gc=0; else if(2*Math.abs(o)<=knee) gc=(1/ratio-1)*(o+knee/2)*(o+knee/2)/(2*knee); else gc=(1/ratio-1)*o;
+        const rel=p.auto?(60+400*Math.min(1,-this.env/10)):Math.max(5,p.rel), aR=Math.exp(-1/(fs*rel/1000));
+        this.env = gc<this.env ? aA*this.env+(1-aA)*gc : aR*this.env+(1-aR)*gc;
+        const g=Math.pow(10,this.env/20)*mk; l=l*(1-mix)+l*g*mix; r=r*(1-mix)+r*g*mix; }
+      else this.env=0;
+      // LIMIT: anticipo di L campioni; il guadagno scende prima del picco e risale piano
+      l*=drv; r*=drv;
+      const w=this.w; let t=1; if(p.lOn){ const pk=Math.max(Math.abs(l),Math.abs(r)); if(pk>ceil) t=ceil/pk; }
+      this.ti[w]=t; let m=1; for(let k=0;k<L;k++) if(this.ti[k]<m) m=this.ti[k];
+      this.r=Math.min(m,this.r+(1-this.r)*cr);
+      this.rsum+=this.r-this.ri[w]; this.ri[w]=this.r;
+      const g=p.lOn?Math.min(1,this.rsum/L):1;
+      const yl=this.dl[w], yr=this.dr[w]; this.dl[w]=l; this.dr[w]=r; this.w=(w+1)%L;
+      let ol2=yl*g, or2=yr*g; if(p.lOn){ if(ol2>ceil) ol2=ceil; else if(ol2<-ceil) ol2=-ceil; if(or2>ceil) or2=ceil; else if(or2<-ceil) or2=-ceil; }
+      ol[i]=ol2; if(or!==ol) or[i]=or2;
+      // misure
+      const a=Math.max(Math.abs(ol2),Math.abs(or2)); if(a>this.pk) this.pk=a;
+      const kl=this.kw(ol2,0), kr=this.kw(or2,1); this.acc+=kl*kl+kr*kr; this.cnt++;
+      if(g<1){ const gd=20*Math.log10(g); if(gd<this.grl) this.grl=gd; }
+      if(this.env<this.grc) this.grc=this.env;
+      if(this.cnt>=this.blk){ this.blocks.push(this.acc/this.cnt); if(this.blocks.length>30) this.blocks.shift(); this.acc=0; this.cnt=0; this.report(); }
+    }
+    return true;
+  }
+  report(){
+    const B=this.blocks, lu=e=>e>0?-0.691+10*Math.log10(e):-99, mean=n=>{ const s=B.slice(-n); return s.reduce((a,b)=>a+b,0)/s.length; };
+    const mom=B.length>=4?mean(4):mean(B.length), st=mean(B.length);
+    if(B.length>=4 && lu(mom)>-70) this.gated.push(mom);
+    let integ=-99; if(this.gated.length){ const m1=this.gated.reduce((a,b)=>a+b,0)/this.gated.length, th=lu(m1)-10, g2=this.gated.filter(e=>lu(e)>th); if(g2.length) integ=lu(g2.reduce((a,b)=>a+b,0)/g2.length); }
+    this.port.postMessage({m:lu(mom), s:lu(st), i:integ, pk:20*Math.log10(this.pk+1e-9), grc:this.grc, grl:this.grl});
+    this.pk=0; this.grc=0; this.grl=0;
+  }
+}
+registerProcessor("s33-master",S33Master);
+class S33Duck extends AudioWorkletProcessor{
+  constructor(){ super(); this.p={att:2,hold:0,rel:240,curve:1.5,mode:"midi",thr:-24,on:1}; this.q=[]; this.ph=-1; this.t=0; this.env=0; this.st=0; this.det=0; this.armed=true; this.since=1e9; this.hit=0;
+    this.port.onmessage=e=>{ const m=e.data; if(m.p) Object.assign(this.p,m.p); if(m.trig!=null){ this.q.push(m.trig); this.q.sort((a,b)=>a-b); } }; }
+  go(){ this.ph=0; this.t=0; this.st=this.env; }
+  process(inputs,outputs){
+    const o=outputs[0][0], inp=inputs[0]||[], l=inp[0], r=inp[1]||inp[0], f0=currentFrame, fs=sampleRate, p=this.p;
+    const A=Math.max(1,p.att*fs/1000), H=p.hold*fs/1000, R=Math.max(1,p.rel*fs/1000), thr=Math.pow(10,p.thr/20), dc=Math.exp(-1/(fs*0.012));
+    for(let i=0;i<o.length;i++){
+      while(this.q.length && this.q[0]<=f0+i){ this.q.shift(); if(p.on) this.go(); }
+      if(p.on && p.mode==="sc" && l){ const v=Math.max(Math.abs(l[i]),Math.abs(r[i])); this.det=Math.max(v,this.det*dc); this.since++;
+        if(this.armed && this.det>thr && this.since>fs*0.06){ this.go(); this.armed=false; this.since=0; this.hit=1; }
+        if(!this.armed && this.det<thr*0.5) this.armed=true; }
+      let e=0;
+      if(this.ph===0){ e=this.st+(1-this.st)*Math.min(1,this.t/A); if(this.t>=A){ this.ph=1; this.t=0; } }
+      else if(this.ph===1){ e=1; if(this.t>=H){ this.ph=2; this.t=0; } }
+      else if(this.ph===2){ const x=Math.min(1,this.t/R); e=Math.pow(1-x,p.curve); if(x>=1) this.ph=-1; }
+      this.t++; this.env=p.on?e:0; o[i]=this.env;
+    }
+    if(this.hit){ this.port.postMessage({hit:1}); this.hit=0; }
+    return true;
+  }
+}
+registerProcessor("s33-duck",S33Duck);`;
+
+/* --- impostazioni: A e B, preset --- */
+const MS_FLAT = { on:true, hp:{f:25, slope:12}, lo:{f:90, g:0}, lm:{f:320, g:0, q:1}, hm:{f:2800, g:0, q:1}, hi:{f:9000, g:0} };
+const MS_PRESETS = {
+  Clean:{ eq:MS_FLAT, glue:{on:true, thr:-18, ratio:1.5, att:30, rel:200, auto:true, make:0, mix:100}, lim:{on:true, drive:0, ceil:-1}, duck:{depth:-6, att:2, rel:200, sync:"free", curve:1.5, hold:0} },
+  Glue:{ eq:{ on:true, hp:{f:25, slope:12}, lo:{f:80, g:1}, lm:{f:320, g:0, q:1}, hm:{f:2800, g:0, q:1}, hi:{f:10000, g:1.5} }, glue:{on:true, thr:-16, ratio:2, att:10, rel:150, auto:true, make:2, mix:100}, lim:{on:true, drive:2, ceil:-1}, duck:{depth:-8, att:2, rel:200, sync:"1/8", curve:1.5, hold:0} },
+  Club:{ eq:{ on:true, hp:{f:30, slope:24}, lo:{f:90, g:2.5}, lm:{f:320, g:-3, q:1.2}, hm:{f:2800, g:1.5, q:1}, hi:{f:9000, g:3} }, glue:{on:true, thr:-14, ratio:2, att:10, rel:150, auto:true, make:2, mix:80}, lim:{on:true, drive:4, ceil:-1}, duck:{depth:-12, att:2, rel:240, sync:"1/8", curve:1.5, hold:0} },
+  Ambient:{ eq:{ on:true, hp:{f:25, slope:12}, lo:{f:100, g:1}, lm:{f:400, g:-1.5, q:0.8}, hm:{f:3000, g:-1, q:0.8}, hi:{f:12000, g:2} }, glue:{on:true, thr:-20, ratio:1.5, att:30, rel:400, auto:false, make:1, mix:60}, lim:{on:true, drive:1, ceil:-1}, duck:{depth:-6, att:10, rel:400, sync:"1/4", curve:0.8, hold:0} },
+};
+function msFresh(){ const c = JSON.parse(JSON.stringify(MS_PRESETS.Club)); c.duck = Object.assign({ on:true, mode:"midi", note:36, rate:1, thr:-24 }, c.duck); return c; }
+(function msLoad(){
+  const o = S.ms && typeof S.ms === "object" ? S.ms : {};
+  S.ms = Object.assign({ cur:"a", a:null, b:null, bypass:false, preset:"Club" }, o);
+  const fix = s=>{ if(!s) return null; const d = msFresh(); return { eq:Object.assign({}, d.eq, s.eq), glue:Object.assign({}, d.glue, s.glue), lim:Object.assign({}, d.lim, s.lim), duck:Object.assign({}, d.duck, s.duck) }; };
+  S.ms.a = fix(S.ms.a) || msFresh(); S.ms.b = fix(S.ms.b);
+  if(S.ms.cur !== "a" && S.ms.cur !== "b") S.ms.cur = "a"; if(S.ms.cur === "b" && !S.ms.b) S.ms.cur = "a";
+})();
+const MP = ()=>S.ms[S.ms.cur];
+MIXCH.forEach(([id])=>{ if(S.mix[id].duck == null) S.mix[id].duck = 0; });
+S33mods.ms.midiInput = { onmidimessage:e=>msMidi(Array.from(e.data), null) };
+
+/* --- grafo audio --- */
+const MS = { ready:false, in:null, out:null, dry:null, wet:null, f:{}, node:null, duck:null, an:null, anIn:null, anOut:null, meter:{ m:-99, s:-99, i:-99, pk:-99, grc:0, grl:0 }, dk:{}, hitT:0, clkTo:null };
+function msInsert(m, lim){  // chiamata da buildOutput: Output.in → Master → limiter fisso
+  MS.in = ctx.createGain(); MS.out = ctx.createGain(); MS.dry = ctx.createGain(); MS.wet = ctx.createGain(); MS.wet.gain.value = 0;
+  m.in.connect(MS.in); MS.in.connect(MS.dry); MS.dry.connect(MS.out); MS.wet.connect(MS.out); MS.out.connect(lim);
+  MS.anIn = ctx.createAnalyser(); MS.anIn.fftSize = 1024; MS.in.connect(MS.anIn);
+  MS.anOut = ctx.createAnalyser(); MS.anOut.fftSize = 1024; MS.out.connect(MS.anOut);
+  MS.an = ctx.createAnalyser(); MS.an.fftSize = 4096; MS.an.smoothingTimeConstant = .82; MS.out.connect(MS.an);
+}
+async function msInit(){  // dopo l'avvio dell'audio: i worklet e la catena
+  try{ await ctx.audioWorklet.addModule("data:text/javascript;charset=utf-8," + encodeURIComponent(MS_WORKLET)); }catch(e){ console.warn("Master", e); return; }
+  const F = MS.f, bq = (type, f)=>{ const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; return b; };
+  F.hp = bq("highpass", 25); F.hp2 = bq("highpass", 10); F.lo = bq("lowshelf", 90); F.lm = bq("peaking", 320); F.hm = bq("peaking", 2800); F.hi = bq("highshelf", 9000);
+  MS.node = new AudioWorkletNode(ctx, "s33-master", { numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[2], channelCount:2, channelCountMode:"explicit" });
+  MS.in.connect(F.hp); F.hp.connect(F.hp2); F.hp2.connect(F.lo); F.lo.connect(F.lm); F.lm.connect(F.hm); F.hm.connect(F.hi); F.hi.connect(MS.node); MS.node.connect(MS.wet);
+  MS.node.port.onmessage = e=>{ MS.meter = e.data; };
+  MS.duck = new AudioWorkletNode(ctx, "s33-duck", { numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[1] });
+  S33mods.ms.in.connect(MS.duck);            // la presa SC
+  MS.duck.port.onmessage = e=>{ if(e.data.hit) MS.hitT = performance.now(); };
+  MIXCH.forEach(([id])=>{ const m = S33mods[id]; if(!m.duck) return; const k = ctx.createGain(); k.gain.value = 0; MS.duck.connect(k); k.connect(m.duck.gain); MS.dk[id] = k; });
+  MS.ready = true; msApply();
+}
+/* tutte le impostazioni verso il motore */
+function msApply(){
+  if(!ctx || !MS.in) return;
+  const on = !!S.mods.ms, by = S.ms.bypass || !on, p = MP(), F = MS.f, t = ctx.currentTime, set = (a, v)=>{ a.cancelScheduledValues(t); a.setTargetAtTime(v, t, .02); };
+  set(MS.wet.gain, by || !MS.ready ? 0 : 1); set(MS.dry.gain, by || !MS.ready ? 1 : 0);
+  if(MS.ready){
+    const e = p.eq, eon = e.on;
+    set(F.hp.frequency, eon ? e.hp.f : 10); set(F.hp2.frequency, eon && e.hp.slope === 24 ? e.hp.f : 10);
+    F.hp.Q.value = e.hp.slope === 24 ? .54 : .707; F.hp2.Q.value = e.hp.slope === 24 ? 1.31 : .707;
+    [["lo", e.lo], ["lm", e.lm], ["hm", e.hm], ["hi", e.hi]].forEach(([k, b])=>{ set(F[k].frequency, b.f); set(F[k].gain, eon ? b.g : 0); if(b.q) F[k].Q.value = b.q; });
+    const g = p.glue, l = p.lim;
+    MS.node.port.postMessage({ p:{ gOn:g.on ? 1 : 0, thr:g.thr, ratio:g.ratio, att:g.att, rel:g.rel, auto:g.auto ? 1 : 0, make:g.make, mix:g.mix, lOn:l.on ? 1 : 0, drive:l.drive, ceil:l.ceil } });
+    msDuckParams(true);
+  }
+  // il limiter fisso dell'Output: trasparente quando il Master limita lui
+  if(outTap){ const mine = on && !S.ms.bypass && p.lim.on && MS.ready; outTap.threshold.value = mine ? 0 : -2; outTap.ratio.value = mine ? 1 : 20; }
+  msDuckApply();
+}
+const MS_SYNC = { "1/16":.25, "1/8":.5, "1/4":1 };
+function msRelMs(){ const d = MP().duck; return d.sync !== "free" && MS_SYNC[d.sync] ? MS_SYNC[d.sync] * 60000 / CLK.bpm : d.rel; }
+let msDuckSig = "";
+function msDuckParams(force){
+  if(!MS.duck) return; const d = MP().duck, on = !!(S.mods.ms && !S.ms.bypass && d.on);
+  const p = { on:on ? 1 : 0, mode:d.mode, att:d.att, hold:d.hold, rel:msRelMs(), curve:d.curve, thr:d.thr }, sig = JSON.stringify(p);
+  if(force || sig !== msDuckSig){ msDuckSig = sig; MS.duck.port.postMessage({ p }); }
+}
+/* quanto si abbassa ogni canale: la sua manopola DUCK × la profondità */
+function msDuckApply(){
+  if(!ctx) return; const d = MP().duck, on = !!(S.mods.ms && !S.ms.bypass && d.on), drop = 1 - Math.pow(10, d.depth / 20);
+  MIXCH.forEach(([id])=>{ const k = MS.dk[id]; if(!k) return; const v = on ? -drop * (S.mix[id].duck || 0) / 100 : 0; k.gain.setTargetAtTime(v, ctx.currentTime, .02); });
+}
+/* un colpo del Duck, all'istante "at" (secondi del motore audio) */
+function msTrig(at){ if(!MS.duck) return; const t = Math.max(at == null ? ctx.currentTime : at, ctx.currentTime); MS.duck.port.postMessage({ trig:Math.round(t * ctx.sampleRate) });
+  setTimeout(()=>{ MS.hitT = performance.now(); }, Math.max(0, (t - ctx.currentTime) * 1000)); }
+let msLearn = false;
+function msMidi(d, at){
+  const st = d[0] & 0xF0; if(st !== 0x90 || !d[2]) return;
+  const k = MP().duck;
+  if(msLearn){ msLearn = false; k.note = d[1]; save(); msRefresh(); return; }
+  if(!S.mods.ms || S.ms.bypass || !k.on || k.mode !== "midi") return;
+  if(k.note === -1 || d[1] === k.note) msTrig(at);
+}
+/* Clock: un colpo a ogni battito (o a ogni ottavo, o ogni due) */
+setInterval(()=>{
+  if(!ctx || !MS.duck) return; msDuckParams(false);
+  const k = MP().duck;
+  if(!S.mods.ms || S.ms.bypass || !k.on || k.mode !== "clock" || !CLK.running || !clockConnected("ms")){ MS.clkTo = null; return; }
+  const to = clkPos(ctx.currentTime + .12), r = k.rate || 1;
+  let b = MS.clkTo == null ? Math.max(0, Math.ceil(clkPos(ctx.currentTime) / r - 1e-6) * r) : MS.clkTo;
+  for(; b < to; b += r) if(b >= 0) msTrig(CLK.origin + b * 60 / CLK.bpm);
+  MS.clkTo = b;
+}, 25);
+
+/* ===== interfaccia ===== */
+const MSV = { q:null, open:false, drag:null, ab:null };
+document.head.insertAdjacentHTML("beforeend", `<style>
+.ms{height:100%;display:flex;flex-direction:column;gap:10px;padding:12px 16px 10px;color:#f1ece4;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+  background:linear-gradient(180deg,#3a3633 0,#2a2725 44px,#1d1b1a 55%,#181716 100%);position:relative;user-select:none;-webkit-user-select:none;overflow:auto}
+.ms::before{content:"";position:absolute;left:0;right:0;top:0;height:4px;background:linear-gradient(90deg,#3d74c2,#2fb3a6 30%,#d29a2a 60%,#e2402f)}
+.ms button{font:800 10px/1 -apple-system,sans-serif;letter-spacing:.1em;color:#a7a198;background:#121110;border:1px solid #34322e;border-radius:6px;padding:7px 9px;cursor:pointer;white-space:nowrap}
+.ms button:hover{color:#f1ece4;border-color:#55514b}
+.ms button.on{color:#151412;background:linear-gradient(#f1ece4,#cfc8b8);border-color:#000}
+.ms select{width:auto;flex:none;font:800 10px/1 -apple-system,sans-serif;letter-spacing:.06em;color:#f1ece4;background:#0c0b0b;border:1px solid #000;border-radius:6px;padding:6px 5px}
+.ms-cap{font:700 8.5px/1 sans-serif;letter-spacing:.24em;color:#8f8a82;white-space:nowrap}
+.ms-top{display:flex;align-items:center;gap:12px;flex:none;min-height:52px;flex-wrap:wrap}
+.ms-brand{display:flex;flex-direction:column;gap:6px;flex:none}
+.ms-brand b{font:800 24px/1 "Helvetica Neue",Arial;letter-spacing:.3em}
+.ms-brand i{font-style:normal;font:700 8.5px/1 sans-serif;letter-spacing:.24em;color:#8f8a82}
+.ms-flow{display:flex;align-items:center;gap:5px;font:800 9.5px/1 sans-serif;letter-spacing:.14em;color:#8f8a82}
+.ms-flow span{padding:6px 7px;border-radius:5px;background:#121110;border:1px solid #2e2c29}
+.ms-flow span.on{color:#f1ece4;border-color:#55514b}
+.ms-flow span.off{opacity:.45;text-decoration:line-through}
+.ms-flow em{font-style:normal;color:#55514b}
+.ms-g{display:flex;flex-direction:column;gap:5px}
+.ms-sp{flex:1}
+.ms .ms-by.on{background:#e2402f;color:#fff;border-color:#000;box-shadow:0 0 10px #e2402f88}
+.ms-grid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1.15fr) minmax(0,1fr);gap:10px}
+.ms-p{background:linear-gradient(180deg,#232120,#1a1918);border:1px solid #000;border-radius:11px;box-shadow:inset 0 1px 0 #ffffff12;padding:10px 12px;display:flex;flex-direction:column;min-height:0;min-width:0}
+.ms-p.off .ms-body{opacity:.4;filter:saturate(.3)}
+.ms-ph{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex:none}
+.ms-ph b{font:800 11px/1 sans-serif;letter-spacing:.24em}
+.ms-ph .d{width:8px;height:8px;border-radius:50%}
+.ms .ms-pw{padding:4px 7px;font-size:8.5px;letter-spacing:.14em}
+.ms .ms-pw.on{background:#1d3325;color:#9fdcb3;border-color:#2f5a3d}
+.ms-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}
+.ms-cv{flex:1;min-height:60px;border-radius:8px;background:#0c0c0b;border:1px solid #000;position:relative;overflow:hidden}
+.ms-cv canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.ms-bands{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;flex:none}
+.ms-band{background:#141312;border:1px solid #2b2926;border-radius:7px;padding:5px 3px 6px;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
+.ms-band .t{font:800 8.5px/1 sans-serif;letter-spacing:.12em}
+.ms-band .r{display:flex;gap:1px;justify-content:center}
+.ms-ks{display:flex;gap:6px;justify-content:space-around;flex-wrap:wrap;flex:none}
+.ms-k{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:46px;cursor:ns-resize;touch-action:none}
+.ms-k svg{width:44px;height:44px;display:block}
+.ms-k.s svg{width:32px;height:32px}.ms-k.s{min-width:36px}
+.ms-k span{font:800 8px/1 sans-serif;letter-spacing:.14em;color:#8f8a82}
+.ms-k b{font:700 9.5px/1 ui-monospace,Menlo,monospace;color:#f1ece4;white-space:nowrap}
+.ms-k.dis{opacity:.35;pointer-events:none}
+.ms-seg{display:flex;gap:2px;background:#0c0b0b;border-radius:7px;padding:2px;border:1px solid #000}
+.ms-seg button{border:none;background:none;padding:5px 7px}
+.ms-seg button.on{background:linear-gradient(#f1ece4,#cfc8b8);color:#151412}
+.ms-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;flex:none}
+.ms-led{width:9px;height:9px;border-radius:50%;background:#3a2a28}
+.ms-led.hot{background:#e2402f;box-shadow:0 0 8px #e2402f}
+.ms-mt{display:flex;gap:4px;align-items:flex-end}
+.ms-bar{width:12px;border-radius:3px;background:#0c0c0b;border:1px solid #000;position:relative;overflow:hidden}
+.ms-bar i{position:absolute;left:0;right:0}
+.ms-bar.gr i{top:0;background:linear-gradient(#ff8a3d,#d29a2a)}
+.ms-bar.vu i{bottom:0;background:linear-gradient(0deg,#2f8f5a 0,#5fcf86 60%,#e8c547 82%,#e2402f 96%)}
+.ms-lufs{background:#0a0b0c;border:1px solid #000;border-radius:8px;padding:8px 10px;box-shadow:inset 0 2px 6px #000;display:flex;flex-direction:column;gap:6px;min-width:178px;cursor:pointer}
+.ms-lufs .r2{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font:700 10px/1 ui-monospace,Menlo,monospace;color:#c9c2b2}
+.ms-lufs .r2 span{font:700 8px/1 sans-serif;letter-spacing:.18em;color:#8f8a82}
+.ms-lufs .big{font:800 24px/1 ui-monospace,Menlo,monospace;color:#9fdcff;text-shadow:0 0 10px #5aa0ff66}
+.ms-tg{height:8px;border-radius:4px;background:#1b1a19;position:relative;overflow:hidden}
+.ms-tg i{position:absolute;top:0;bottom:0}
+.ms-bot{display:flex;align-items:center;gap:10px;flex:none;flex-wrap:wrap}
+.ms-msg{font:600 10.5px/1.2 sans-serif;color:#8f8a82}
+.ms-hb{display:flex;flex-direction:column;gap:3px;width:110px}
+.ms-hb div{height:5px;background:#0c0c0b;border-radius:3px;overflow:hidden}.ms-hb i{display:block;height:100%;background:linear-gradient(90deg,#2f8f5a,#5fcf86 80%,#e8c547)}
+.ms-off{font:700 10px/1.2 sans-serif;color:#f2c230}
+</style>`);
+/* manopola: trascina su/giù (Maiusc fine), rotella, doppio clic = valore iniziale */
+function msKnob(host, o){
+  const el = document.createElement("div"); el.className = "ms-k" + (o.small ? " s" : ""); el.title = o.title || "";
+  el.innerHTML = `<svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="15" fill="url(#msg)" stroke="#000"/><path class="tr" fill="none" stroke="#2a2826" stroke-width="3.5" stroke-linecap="round"/><path class="va" fill="none" stroke="${o.col || "#d29a2a"}" stroke-width="3.5" stroke-linecap="round"/><line class="pt" x1="22" y1="22" stroke="#f1ece4" stroke-width="2.4" stroke-linecap="round"/>
+    <defs><radialGradient id="msg" cx=".35" cy=".3"><stop offset="0" stop-color="#4a4743"/><stop offset=".75" stop-color="#22201e"/></radialGradient></defs></svg>${o.label ? `<span>${o.label}</span>` : ""}<b></b>`;
+  const R = 19, ang = x=>(-135 + x * 270) * Math.PI / 180, pt = (a, r)=>[22 + r * Math.sin(a), 22 - r * Math.cos(a)];
+  const arc = (x0, x1)=>{ const p0 = pt(ang(x0), R), p1 = pt(ang(x1), R); return `M${p0[0]} ${p0[1]} A${R} ${R} 0 ${(x1 - x0) * 270 > 180 ? 1 : 0} 1 ${p1[0]} ${p1[1]}`; };
+  el.querySelector(".tr").setAttribute("d", arc(0, 1));
+  const lg = !!o.log, toX = v=>lg ? Math.log(v / o.min) / Math.log(o.max / o.min) : (v - o.min) / (o.max - o.min), fromX = x=>lg ? o.min * Math.pow(o.max / o.min, x) : o.min + x * (o.max - o.min);
+  const va = el.querySelector(".va"), ln = el.querySelector(".pt"), vt = el.querySelector("b");
+  const show = ()=>{ const v = o.get(), x = Math.max(0, Math.min(1, toX(v))), z = o.zero == null ? 0 : Math.max(0, Math.min(1, toX(o.zero))), a = Math.min(z, x), b = Math.max(z, x);
+    va.setAttribute("d", b - a < .01 ? "" : arc(a, b)); const q = pt(ang(x), 10); ln.setAttribute("x2", q[0]); ln.setAttribute("y2", q[1]); vt.textContent = o.fmt(v); };
+  const setX = x=>{ x = Math.max(0, Math.min(1, x)); let v = fromX(x); if(o.step) v = Math.round(v / o.step) * o.step; o.set(v); show(); msChanged(); };
+  let y0 = 0, x0 = 0, on = false;
+  el.addEventListener("pointerdown", e=>{ e.preventDefault(); el.setPointerCapture(e.pointerId); y0 = e.clientY; x0 = toX(o.get()); on = true; });
+  el.addEventListener("pointermove", e=>{ if(on) setX(x0 + (y0 - e.clientY) / (e.shiftKey ? 600 : 150)); });
+  el.addEventListener("pointerup", ()=>{ on = false; save(); }); el.addEventListener("pointercancel", ()=>{ on = false; });
+  el.addEventListener("wheel", e=>{ e.preventDefault(); setX(toX(o.get()) - Math.sign(e.deltaY) * (e.shiftKey ? .005 : .02)); save(); }, {passive:false});
+  el.addEventListener("dblclick", ()=>{ o.set(o.def); show(); msChanged(); save(); });
+  show(); host.appendChild(el); el._show = show; return el;
+}
+const msHz = f=>f >= 1000 ? (Math.round(f / 100) / 10) + "k" : Math.round(f) + "";
+const msDb = (v, d = 1)=>(v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
+function msChanged(){ S.ms.preset = S.ms.preset && S.ms.preset.endsWith(" *") ? S.ms.preset : (S.ms.preset || "Custom") + " *"; msApply(); msRefresh(); msDrawEq(); msDrawDuck(); }
+
+function msUIBuild(bd){
+  bd.innerHTML = `<div class="ms">
+  <div class="ms-top">
+    <div class="ms-brand"><b>MASTER</b><i>MIX BUS · S33</i></div>
+    <div class="ms-flow" data-o="flow"></div>
+    <span class="ms-off" data-o="nc"></span>
+    <span class="ms-sp"></span>
+    <div class="ms-g"><span class="ms-cap">PRESET</span><select data-o="pre">${Object.keys(MS_PRESETS).map(k=>`<option>${k}</option>`).join("")}<option value="" disabled>—</option></select></div>
+    <div class="ms-g"><span class="ms-cap">COMPARE</span><div style="display:flex;gap:4px"><button data-o="a" title="Setting A">A</button><button data-o="b" title="Setting B (the first time it copies A)">B</button><button data-o="cp" title="Copy the setting you hear into the other one">A⇄B COPY</button><button class="ms-by" data-o="by" title="The mix without the Master (B key)">BYPASS</button></div></div>
+    <div class="ms-g"><span class="ms-cap">VOLUMES</span><button data-o="mix" title="The Mixer over the Master, to set the DUCK of each channel (key M)">MIXER</button></div>
+  </div>
+  <div class="ms-grid">
+    <div class="ms-p" data-s="eq"><div class="ms-ph"><span class="d" style="background:#3d74c2"></span><b>EQ</b><span class="ms-sp"></span><span class="ms-cap">drag the points · wheel on a point: width (Q) · double-click: flat</span><button class="ms-pw" data-pw="eq">ON</button></div>
+      <div class="ms-body"><div class="ms-cv"><canvas data-o="eq"></canvas></div><div class="ms-bands" data-o="bands"></div></div></div>
+    <div class="ms-p" data-s="duck"><div class="ms-ph"><span class="d" style="background:#e2402f"></span><b>DUCK</b><span class="ms-cap" style="margin-left:6px">lowers the Mixer channels by their DUCK knob</span><span class="ms-sp"></span><button class="ms-pw" data-pw="duck">ON</button></div>
+      <div class="ms-body">
+        <div class="ms-row"><span class="ms-cap">TRIGGER</span><div class="ms-seg" data-o="mode"><button data-v="sc" title="The real kick, from a cable into the SC jack">SC AUDIO</button><button data-v="midi" title="A MIDI note into the MIDI jack (from Orbit, the Drum Machine…)">MIDI NOTE</button><button data-v="clock" title="Every beat of the Clock, even without drums">CLOCK</button></div>
+          <span data-o="trg" class="ms-row" style="gap:5px"></span><span class="ms-sp"></span><span class="ms-led" data-o="led"></span></div>
+        <div class="ms-cv" style="min-height:54px"><canvas data-o="dk"></canvas></div>
+        <div class="ms-ks" data-o="dks"></div></div></div>
+    <div class="ms-p" data-s="glue"><div class="ms-ph"><span class="d" style="background:#d29a2a"></span><b>GLUE</b><span class="ms-cap" style="margin-left:6px">bus compressor</span><span class="ms-sp"></span><button class="ms-pw" data-pw="glue">ON</button></div>
+      <div class="ms-body" style="flex-direction:row;align-items:center"><div class="ms-ks" data-o="gks" style="flex:1"></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:5px"><div class="ms-bar gr" style="height:96px"><i data-o="grc"></i></div><span class="ms-cap">GR</span><b data-o="grct" style="font:700 10px ui-monospace,Menlo,monospace">0.0</b></div></div></div>
+    <div class="ms-p" data-s="lim"><div class="ms-ph"><span class="d" style="background:#ff8a3d"></span><b>LIMIT</b><span class="ms-cap" style="margin-left:6px">lookahead 1.5 ms</span><span class="ms-sp"></span><button class="ms-pw" data-pw="lim">ON</button></div>
+      <div class="ms-body" style="flex-direction:row;align-items:center;gap:12px"><div class="ms-ks" data-o="lks" style="flex-direction:column"></div>
+        <div class="ms-mt"><div class="ms-bar vu" style="height:110px"><i data-o="vl"></i></div><div class="ms-bar vu" style="height:110px"><i data-o="vr"></i></div><div class="ms-bar gr" style="height:110px;width:10px"><i data-o="grl"></i></div></div>
+        <div class="ms-lufs" data-o="lufs" title="Click: restart the integrated measure">
+          <div class="r2"><span>INTEGRATED</span><b class="big" data-o="li">—</b></div>
+          <div class="r2"><span>SHORT-TERM</span><b data-o="ls">—</b></div>
+          <div class="r2"><span>MOMENTARY</span><b data-o="lm">—</b></div>
+          <div class="r2"><span>PEAK</span><b data-o="lp">—</b></div>
+          <div class="r2"><span>LIMITER</span><b data-o="lg">—</b></div>
+          <div class="ms-tg"><i data-o="lbar" style="left:0;background:linear-gradient(90deg,#2f8f5a,#5fcf86 70%,#e8c547)"></i><i style="left:${(-14 + 30) / 26 * 100}%;width:2px;background:#fff"></i><i style="left:${(-9 + 30) / 26 * 100}%;width:2px;background:#ff8a3d"></i></div>
+          <div class="r2"><span>TARGET</span><span style="letter-spacing:.04em">STREAM −14 · CLUB −9</span></div></div></div></div>
+  </div>
+  <div class="ms-bot"><span class="ms-cap">JACKS</span><span class="ms-msg">SC (audio, the kick) · MIDI (notes for the duck) · CLK · The Master works on everything that reaches the Output.</span><span class="ms-sp"></span>
+    <span class="ms-cap">IN</span><div class="ms-hb"><div><i data-o="il"></i></div><div><i data-o="ir"></i></div></div><span class="ms-cap">OUT</span><div class="ms-hb"><div><i data-o="ol"></i></div><div><i data-o="or"></i></div></div></div>
+  </div>`;
+  const q = k=>bd.querySelector(`[data-o="${k}"]`); MSV.q = q; MSV.bd = bd;
+  // preset, A/B, bypass
+  q("pre").onchange = e=>{ const k = e.target.value; if(!MS_PRESETS[k]) return; const p = MP(), n = JSON.parse(JSON.stringify(MS_PRESETS[k]));
+    p.eq = n.eq; p.glue = n.glue; p.lim = n.lim; Object.assign(p.duck, n.duck); S.ms.preset = k; msApply(); save(); msBuildKnobs(); msRefresh(); msDrawEq(); msDrawDuck(); };
+  q("a").onclick = ()=>{ S.ms.cur = "a"; msApply(); save(); msBuildKnobs(); msRefresh(); msDrawEq(); };
+  q("b").onclick = ()=>{ if(!S.ms.b) S.ms.b = JSON.parse(JSON.stringify(S.ms.a)); S.ms.cur = "b"; msApply(); save(); msBuildKnobs(); msRefresh(); msDrawEq(); };
+  q("cp").onclick = ()=>{ const o = S.ms.cur === "a" ? "b" : "a"; S.ms[o] = JSON.parse(JSON.stringify(MP())); save(); msRefresh(); msMsg("Copied into " + o.toUpperCase()); };
+  q("by").onclick = ()=>msBypass();
+  q("mix").onclick = ()=>{ if(typeof obMixer === "function") obMixer(); };
+  q("lufs").onclick = ()=>{ if(MS.node) MS.node.port.postMessage({ reset:1 }); };
+  bd.querySelectorAll("[data-pw]").forEach(b=>b.onclick = ()=>{ const p = MP()[b.dataset.pw]; p.on = !p.on; msChanged(); save(); });
+  q("mode").querySelectorAll("button").forEach(b=>b.onclick = ()=>{ MP().duck.mode = b.dataset.v; msApply(); save(); msBuildKnobs(); msRefresh(); msDrawDuck(); });
+  msWireEq(); msBuildKnobs();
+  new ResizeObserver(()=>{ msDrawEq(); msDrawDuck(); }).observe(q("eq").parentNode);
+  msRefresh();
+}
+function msMsg(t){ const m = MSV.bd && MSV.bd.querySelector(".ms-bot .ms-msg"); if(!m) return; const o = m.dataset.o0 || (m.dataset.o0 = m.textContent); m.textContent = t; m.style.color = "#f2c230"; clearTimeout(MSV.mt); MSV.mt = setTimeout(()=>{ m.textContent = o; m.style.color = ""; }, 3000); }
+function msBypass(v){ S.ms.bypass = v == null ? !S.ms.bypass : v; msApply(); save(); msRefresh(); }
+/* le manopole (si rifanno quando cambia A/B o il preset) */
+function msBuildKnobs(){
+  const q = MSV.q; if(!q) return; const p = MP();
+  // EQ: una casella per banda
+  const B = q("bands"); B.innerHTML = "";
+  [["hp","HPF","#8f8a82"],["lo","LOW","#3d74c2"],["lm","LOW MID","#2fb3a6"],["hm","HIGH MID","#d29a2a"],["hi","HIGH","#e2402f"]].forEach(([k, n, c])=>{
+    const box = document.createElement("div"); box.className = "ms-band"; box.innerHTML = `<span class="t" style="color:${c}">${n}</span><div class="r"></div>`; const r = box.querySelector(".r"), b = ()=>MP().eq[k];
+    const fr = { hp:[20, 300, 25], lo:[30, 500, 90], lm:[100, 2000, 320], hm:[800, 12000, 2800], hi:[2000, 18000, 9000] }[k];
+    msKnob(r, { small:1, col:c, log:1, min:fr[0], max:fr[1], def:fr[2], get:()=>b().f, set:v=>b().f = v, fmt:msHz, title:n + " frequency" });
+    if(k === "hp") msKnob(r, { small:1, col:c, min:12, max:24, step:12, def:12, zero:12, get:()=>b().slope, set:v=>b().slope = v >= 18 ? 24 : 12, fmt:v=>v + "dB", title:"Slope: 12 or 24 dB per octave" });
+    else msKnob(r, { small:1, col:c, min:-12, max:12, step:.5, def:0, zero:0, get:()=>b().g, set:v=>b().g = v, fmt:v=>msDb(v), title:n + " gain (dB)" });
+    B.appendChild(box); });
+  // DUCK
+  const D = q("dks"); D.innerHTML = ""; const d = p.duck, red = "#e2402f";
+  msKnob(D, { label:"DEPTH", col:red, min:-24, max:0, step:.5, def:-12, zero:0, get:()=>d.depth, set:v=>d.depth = v, fmt:v=>msDb(v) + " dB", title:"How far a channel at DUCK 100% goes down" });
+  msKnob(D, { label:"ATTACK", col:red, log:1, min:.5, max:50, def:2, get:()=>d.att, set:v=>d.att = v, fmt:v=>(v < 10 ? v.toFixed(1) : Math.round(v)) + " ms" });
+  const rk = msKnob(D, { label:"RELEASE", col:red, log:1, min:20, max:1000, def:240, get:()=>d.sync === "free" ? d.rel : msRelMs(), set:v=>{ d.rel = v; d.sync = "free"; }, fmt:v=>(d.sync === "free" ? "" : d.sync + " · ") + Math.round(v) + " ms", title:"How long the channels take to come back · the buttons below: in time with the BPM" });
+  msKnob(D, { label:"CURVE", col:red, log:1, min:.4, max:4, def:1.5, get:()=>d.curve, set:v=>d.curve = v, fmt:v=>v < .8 ? "SLOW" : v < 1.25 ? "LINEAR" : v < 2.4 ? "SMOOTH" : "FAST", title:"The shape of the way back up" });
+  msKnob(D, { label:"HOLD", col:red, min:0, max:200, step:1, def:0, get:()=>d.hold, set:v=>d.hold = v, fmt:v=>Math.round(v) + " ms", title:"How long the channels stay down before coming back" });
+  const sy = document.createElement("div"); sy.className = "ms-seg"; sy.style.alignSelf = "center"; sy.title = "Release in time with the BPM";
+  sy.innerHTML = ["free","1/16","1/8","1/4"].map(v=>`<button data-v="${v}" class="${d.sync === v ? "on" : ""}">${v === "free" ? "MS" : v}</button>`).join("");
+  sy.querySelectorAll("button").forEach(b=>b.onclick = ()=>{ d.sync = b.dataset.v; msApply(); save(); msBuildKnobs(); msDrawDuck(); }); rk.after(sy);
+  // trigger: nota MIDI, soglia SC o passo del Clock
+  const T = q("trg"); T.innerHTML = "";
+  if(d.mode === "midi"){
+    T.innerHTML = `<select data-t="note" title="The note that triggers the duck">${[`<option value="-1">ANY NOTE</option>`].concat([...Array(128).keys()].map(n=>`<option value="${n}">${["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"][n % 12]}${Math.floor(n / 12) - 1} · ${n}${n === 36 ? " KICK" : ""}</option>`)).join("")}</select><button data-t="learn" title="Play the note: Orbit, the keyboard or the Drum Machine">LEARN</button>`;
+    const s = T.querySelector("select"); s.value = String(d.note); s.onchange = ()=>{ d.note = +s.value; save(); };
+    T.querySelector("[data-t=learn]").onclick = e=>{ msLearn = !msLearn; e.target.classList.toggle("on", msLearn); };
+  } else if(d.mode === "sc"){
+    msKnob(T, { small:1, col:red, min:-48, max:0, step:1, def:-24, get:()=>d.thr, set:v=>d.thr = v, fmt:v=>"THR " + v + " dB", title:"Above this level the SC signal triggers the duck" });
+  } else {
+    T.innerHTML = `<div class="ms-seg">${[[2,"1/2"],[1,"1/4"],[.5,"1/8"]].map(([v, l])=>`<button data-r="${v}" class="${(d.rate || 1) === v ? "on" : ""}">${l}</button>`).join("")}</div>`;
+    T.querySelectorAll("[data-r]").forEach(b=>b.onclick = ()=>{ d.rate = +b.dataset.r; MS.clkTo = null; save(); msBuildKnobs(); msDrawDuck(); });
+  }
+  // GLUE
+  const G = q("gks"); G.innerHTML = ""; const g = p.glue, gold = "#d29a2a";
+  G.style.display = "grid"; G.style.gridTemplateColumns = "repeat(3,1fr)"; G.style.gap = "10px 6px";
+  msKnob(G, { label:"THRESH", col:gold, min:-40, max:0, step:.5, def:-14, zero:0, get:()=>g.thr, set:v=>g.thr = v, fmt:v=>msDb(v) + " dB" });
+  msKnob(G, { label:"RATIO", col:gold, log:1, min:1, max:10, def:2, get:()=>g.ratio, set:v=>g.ratio = Math.round(v * 10) / 10, fmt:v=>v.toFixed(1) + " : 1" });
+  msKnob(G, { label:"ATTACK", col:gold, log:1, min:.3, max:100, def:10, get:()=>g.att, set:v=>g.att = v, fmt:v=>(v < 10 ? v.toFixed(1) : Math.round(v)) + " ms" });
+  msKnob(G, { label:"RELEASE", col:gold, log:1, min:20, max:1200, def:150, get:()=>g.rel, set:v=>{ g.rel = v; g.auto = false; }, fmt:v=>g.auto ? "AUTO" : Math.round(v) + " ms", title:"Double-click or the AUTO button: automatic release" });
+  msKnob(G, { label:"MAKEUP", col:gold, min:-6, max:12, step:.5, def:0, zero:0, get:()=>g.make, set:v=>g.make = v, fmt:v=>msDb(v) + " dB" });
+  msKnob(G, { label:"MIX", col:gold, min:0, max:100, step:1, def:100, get:()=>g.mix, set:v=>g.mix = v, fmt:v=>Math.round(v) + " %", title:"Less than 100%: parallel compression" });
+  const au = document.createElement("button"); au.textContent = "AUTO REL"; au.className = g.auto ? "on" : ""; au.style.gridColumn = "2"; au.style.justifySelf = "center"; au.style.alignSelf = "center";
+  au.onclick = ()=>{ g.auto = !g.auto; msChanged(); save(); msBuildKnobs(); }; G.appendChild(au);
+  // LIMIT
+  const Lk = q("lks"); Lk.innerHTML = ""; const l = p.lim, or = "#ff8a3d";
+  msKnob(Lk, { label:"DRIVE", col:or, min:0, max:12, step:.5, def:0, get:()=>l.drive, set:v=>l.drive = v, fmt:v=>"+" + v.toFixed(1) + " dB", title:"Raises the level into the limiter: louder, more limiting" });
+  msKnob(Lk, { label:"CEILING", col:or, min:-6, max:0, step:.1, def:-1, zero:0, get:()=>l.ceil, set:v=>l.ceil = v, fmt:v=>msDb(v) + " dB", title:"Nothing goes above this level" });
+}
+/* --- stato dei pulsanti e scritte --- */
+function msRefresh(){
+  const q = MSV.q; if(!q) return; const p = MP(), z = S.ms;
+  q("a").classList.toggle("on", z.cur === "a"); q("b").classList.toggle("on", z.cur === "b"); q("by").classList.toggle("on", z.bypass);
+  q("pre").value = MS_PRESETS[z.preset] ? z.preset : "";
+  if(!MS_PRESETS[z.preset]){ let o = q("pre").querySelector("option[data-c]"); if(!o){ o = document.createElement("option"); o.dataset.c = 1; o.disabled = true; q("pre").appendChild(o); } o.textContent = z.preset || "Custom"; o.value = "§"; q("pre").value = "§"; }
+  ["eq","glue","lim","duck"].forEach(k=>{ const on = p[k].on; MSV.bd.querySelector(`[data-pw="${k}"]`).classList.toggle("on", on); MSV.bd.querySelector(`[data-pw="${k}"]`).textContent = on ? "ON" : "OFF"; MSV.bd.querySelector(`.ms-p[data-s="${k}"]`).classList.toggle("off", !on || z.bypass); });
+  q("mode").querySelectorAll("button").forEach(b=>b.classList.toggle("on", b.dataset.v === p.duck.mode));
+  const ch = (k, n)=>`<span class="${z.bypass ? "off" : p[k].on ? "on" : "off"}">${n}</span>`;
+  q("flow").innerHTML = `<span class="on">IN</span><em>→</em>${ch("eq","EQ")}<em>→</em>${ch("glue","GLUE")}<em>→</em>${ch("lim","LIMIT")}<em>→</em><span class="on">OUT</span><span style="margin-left:6px;border-style:dashed" class="${z.bypass || !p.duck.on ? "off" : "on"}">DUCK → MIXER</span>`;
+  let nc = "";
+  if(p.duck.on && !z.bypass){ const ducked = MIXCH.some(([id])=>S.mods[id] && S.mix[id].duck > 0);
+    if(!ducked) nc = "DUCK: turn up the DUCK knob of a Mixer channel (M)";
+    else if(p.duck.mode === "clock" && !clockConnected("ms")) nc = "DUCK: connect the Clock to CLK";
+    else if(p.duck.mode === "midi" && !S.cables.some(c=>c.b.m === "ms" && c.b.p === "midi")) nc = "DUCK: connect a MIDI cable to the MIDI jack";
+    else if(p.duck.mode === "sc" && !S.cables.some(c=>c.b.m === "ms" && c.b.p === "sc")) nc = "DUCK: connect the kick to the SC jack"; }
+  q("nc").textContent = nc;
+  if(typeof OBV !== "undefined") q("mix").classList.toggle("on", typeof obMixerOn === "function" && obMixerOn());
+}
+/* --- EQ: curva con i punti e lo spettro dietro --- */
+const MS_EQ = { fmin:20, fmax:20000, dmax:15 };
+function msEqGeom(){ const c = MSV.q("eq"), r = c.getBoundingClientRect(), W = r.width, H = r.height;
+  return { c, W, H, x:f=>Math.log(f / MS_EQ.fmin) / Math.log(MS_EQ.fmax / MS_EQ.fmin) * W, f:x=>MS_EQ.fmin * Math.pow(MS_EQ.fmax / MS_EQ.fmin, x / W), y:d=>H / 2 - d / MS_EQ.dmax * (H / 2 - 8), d:y=>(H / 2 - y) / (H / 2 - 8) * MS_EQ.dmax }; }
+const MS_BANDS = [["hp","#8f8a82"],["lo","#3d74c2"],["lm","#2fb3a6"],["hm","#d29a2a"],["hi","#e2402f"]];
+function msPointY(g, k){ const b = MP().eq[k]; return k === "hp" ? g.y(-3) : g.y(b.g); }
+function msDrawEq(){
+  if(!MSV.q || !MSV.open) return; const g = msEqGeom(), c = g.c, dp = devicePixelRatio || 1; if(!g.W) return;
+  c.width = g.W * dp; c.height = g.H * dp; const X = c.getContext("2d"); X.setTransform(dp, 0, 0, dp, 0, 0);
+  X.fillStyle = "#0c0c0b"; X.fillRect(0, 0, g.W, g.H); X.font = "9px ui-monospace,Menlo,monospace";
+  [50,100,200,500,1000,2000,5000,10000].forEach(f=>{ const x = g.x(f); X.fillStyle = "#ffffff0d"; X.fillRect(x, 0, 1, g.H); X.fillStyle = "#5d5952"; X.fillText(msHz(f), x + 3, g.H - 5); });
+  [-12,-6,0,6,12].forEach(d=>{ const y = g.y(d); X.fillStyle = d ? "#ffffff0a" : "#ffffff22"; X.fillRect(0, y, g.W, 1); X.fillStyle = "#5d5952"; X.fillText((d > 0 ? "+" : "") + d, 4, y - 3); });
+  // spettro (dopo il Master)
+  if(MS.an && ctx){ const n = MS.an.frequencyBinCount, a = MSV.spec || (MSV.spec = new Float32Array(n)); MS.an.getFloatFrequencyData(a);
+    X.beginPath(); X.moveTo(0, g.H); for(let x = 0; x <= g.W; x += 3){ const f = g.f(x), i = Math.min(n - 1, Math.round(f / (ctx.sampleRate / 2) * n)), v = Math.max(-100, a[i] || -100) + 4.5 * Math.log2(Math.max(1, f / 1000));
+      X.lineTo(x, g.H - (v + 100) / 90 * g.H); } X.lineTo(g.W, g.H); X.closePath(); X.fillStyle = "#3d74c22e"; X.fill(); }
+  // curva vera, dai filtri
+  const p = MP(), on = p.eq.on && !S.ms.bypass;
+  if(MS.ready){ const N = Math.max(64, Math.floor(g.W / 2)), fr = new Float32Array(N), mag = new Float32Array(N).fill(1), m1 = new Float32Array(N), ph = new Float32Array(N);
+    for(let i = 0; i < N; i++) fr[i] = g.f(i / (N - 1) * g.W);
+    ["hp","hp2","lo","lm","hm","hi"].forEach(k=>{ MS.f[k].getFrequencyResponse(fr, m1, ph); for(let i = 0; i < N; i++) mag[i] *= m1[i]; });
+    X.beginPath(); for(let i = 0; i < N; i++){ const y = g.y(Math.max(-MS_EQ.dmax - 3, 20 * Math.log10(mag[i] + 1e-9))); i ? X.lineTo(i / (N - 1) * g.W, y) : X.moveTo(0, y); }
+    X.strokeStyle = on ? "#f1ece4" : "#f1ece455"; X.lineWidth = 2; X.stroke(); X.lineTo(g.W, g.H / 2); X.lineTo(0, g.H / 2); X.fillStyle = "#f1ece40c"; X.fill(); }
+  MS_BANDS.forEach(([k, col])=>{ const b = p.eq[k], x = g.x(b.f), y = msPointY(g, k); X.beginPath(); X.arc(x, y, MSV.drag && MSV.drag.k === k ? 8 : 7, 0, Math.PI * 2); X.fillStyle = on ? col : "#55514b"; X.fill(); X.strokeStyle = "#000"; X.lineWidth = 1.5; X.stroke(); });
+}
+function msWireEq(){
+  const c = MSV.q("eq");
+  const hit = (x, y)=>{ const g = msEqGeom(); let best = null, bd = 14; MS_BANDS.forEach(([k])=>{ const b = MP().eq[k], d = Math.hypot(g.x(b.f) - x, msPointY(g, k) - y); if(d < bd){ bd = d; best = k; } }); return best; };
+  const P = e=>{ const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  c.onpointerdown = e=>{ const [x, y] = P(e), k = hit(x, y); if(!k) return; c.setPointerCapture(e.pointerId); MSV.drag = { k }; };
+  c.onpointermove = e=>{ const [x, y] = P(e); if(!MSV.drag){ c.style.cursor = hit(x, y) ? "grab" : "default"; return; }
+    const g = msEqGeom(), b = MP().eq[MSV.drag.k], k = MSV.drag.k, lim = { hp:[20, 300], lo:[30, 500], lm:[100, 2000], hm:[800, 12000], hi:[2000, 18000] }[k];
+    b.f = Math.max(lim[0], Math.min(lim[1], g.f(x))); if(k !== "hp") b.g = Math.round(Math.max(-12, Math.min(12, g.d(y))) * 2) / 2;
+    msChanged(); msBuildKnobsLite(); };
+  c.onpointerup = ()=>{ if(MSV.drag){ MSV.drag = null; save(); msDrawEq(); } };
+  c.onwheel = e=>{ const [x, y] = P(e), k = hit(x, y); if(!k || (k !== "lm" && k !== "hm")) return; e.preventDefault(); const b = MP().eq[k]; b.q = Math.max(.3, Math.min(6, b.q * (e.deltaY < 0 ? 1.12 : .89))); msChanged(); save(); msMsg((k === "lm" ? "LOW MID" : "HIGH MID") + " width Q " + b.q.toFixed(2)); };
+  c.ondblclick = e=>{ const [x, y] = P(e), k = hit(x, y); if(!k || k === "hp") return; MP().eq[k].g = 0; msChanged(); save(); msBuildKnobsLite(); };
+}
+function msBuildKnobsLite(){ const q = MSV.q; if(!q) return; q("bands").querySelectorAll(".ms-k").forEach(k=>k._show && k._show()); }
+/* --- Duck: la forma, a tempo --- */
+function msDrawDuck(){
+  if(!MSV.q || !MSV.open) return; const c = MSV.q("dk"), r = c.getBoundingClientRect(), W = r.width, H = r.height, dp = devicePixelRatio || 1; if(!W) return;
+  c.width = W * dp; c.height = H * dp; const X = c.getContext("2d"); X.setTransform(dp, 0, 0, dp, 0, 0);
+  X.fillStyle = "#0c0c0b"; X.fillRect(0, 0, W, H);
+  const d = MP().duck, spb = 60 / CLK.bpm, beats = 4, step = d.mode === "clock" ? (d.rate || 1) : 1, top = 8, bot = H - 14;
+  const pxs = W / (beats * spb), A = d.att / 1000, Hh = d.hold / 1000, R = msRelMs() / 1000;
+  for(let b = 0; b <= beats; b++){ X.fillStyle = b % 4 ? "#ffffff10" : "#ffffff22"; X.fillRect(b * spb * pxs, 0, 1, H); }
+  const env = t=>{ // inviluppo (0..1) al tempo t, sommando l'ultimo colpo
+    const last = Math.floor(t / (step * spb) + 1e-9) * step * spb, u = t - last; if(u < A) return u / A; if(u < A + Hh) return 1; const x = Math.min(1, (u - A - Hh) / R); return Math.pow(1 - x, d.curve); };
+  X.beginPath(); for(let x = 0; x <= W; x += 1){ const e = env(x / pxs), y = top + e * (bot - top) * Math.min(1, -d.depth / 12); x ? X.lineTo(x, y) : X.moveTo(0, y); }
+  X.strokeStyle = d.on ? "#e2402f" : "#55514b"; X.lineWidth = 2; X.stroke(); X.lineTo(W, top); X.lineTo(0, top); X.fillStyle = d.on ? "#e2402f22" : "#ffffff08"; X.fill();
+  for(let t = 0; t < beats * spb - 1e-6; t += step * spb){ X.fillStyle = "#ef6a4a"; X.fillRect(t * pxs + 2, H - 10, 8, 7); }
+  X.fillStyle = "#8f8a82"; X.font = "9px ui-monospace,Menlo,monospace"; X.textAlign = "right"; X.fillText("0 dB", W - 5, top + 9); X.fillText(msDb(d.depth, 0) + " dB at 100%", W - 5, Math.min(bot, top + (bot - top) * Math.min(1, -d.depth / 12)) - 3); X.textAlign = "left";
+  if(CLK.running && ctx && d.mode !== "sc"){ const pos = clkPos(ctx.currentTime), x = ((pos % beats) + beats) % beats * spb * pxs; X.fillStyle = "#fff"; X.fillRect(x, 0, 2, H); }
+}
+/* --- misure, a ogni fotogramma quando è aperto --- */
+function msMeters(){
+  requestAnimationFrame(msMeters);
+  if(!MSV.q || !ctx) return; const q = MSV.q, M = MS.meter, f = v=>v <= -98 ? "—" : (v > 0 ? "+" : "") + v.toFixed(1);
+  if(MSV.open){
+    q("li").textContent = f(M.i); q("ls").textContent = f(M.s) + " LUFS"; q("lm").textContent = f(M.m) + " LUFS"; q("lp").textContent = f(M.pk) + " dBFS"; q("lg").textContent = f(M.grl) + " dB";
+    q("lbar").style.width = Math.max(0, Math.min(100, (M.s + 30) / 26 * 100)) + "%";
+    q("grc").style.height = Math.min(100, -M.grc / 12 * 100) + "%"; q("grct").textContent = M.grc.toFixed(1);
+    q("grl").style.height = Math.min(100, -M.grl / 12 * 100) + "%";
+    const pk = (an, el1, el2, hor)=>{ if(!an) return; const b = MSV.tb || (MSV.tb = new Float32Array(1024)); an.getFloatTimeDomainData(b); let p = 0; for(let i = 0; i < b.length; i++){ const v = Math.abs(b[i]); if(v > p) p = v; }
+      const w = Math.max(0, Math.min(100, (20 * Math.log10(p + 1e-6) + 48) / 48 * 100)) + "%"; [el1, el2].forEach(e=>{ if(hor) e.style.width = w; else e.style.height = w; }); };
+    pk(MS.anIn, q("il"), q("ir"), true); pk(MS.anOut, q("ol"), q("or"), true); pk(MS.anOut, q("vl"), q("vr"), false);
+    q("led").classList.toggle("hot", performance.now() - MS.hitT < 90);
+    MSV.fr = (MSV.fr || 0) + 1; if(MSV.fr % 2 === 0) msDrawEq(); if(MSV.fr % 3 === 0 && CLK.running) msDrawDuck();
+  }
+}
+requestAnimationFrame(msMeters);
+function msOpen(){ MSV.open = true; requestAnimationFrame(()=>{ msBuildKnobs(); msRefresh(); msDrawEq(); msDrawDuck(); }); }
+function msClose(){ MSV.open = false; if(typeof obMixer === "function") obMixer(false); }
+/* tasti, quando il Master è aperto: Space = Play, B = bypass, M = Mixer sopra */
+addEventListener("keydown", e=>{
+  if(typeof openK === "undefined" || openK !== "ms") return;
+  if(e.key === "Escape" && typeof obMixerOn === "function" && obMixerOn()){ e.preventDefault(); e.stopImmediatePropagation(); obMixer(false); msRefresh(); return; }
+  const typing = e.target.closest && e.target.closest("select, textarea, input:not([type=range]):not([type=checkbox]):not([type=button])"); if(typing || e.metaKey || e.ctrlKey || e.altKey) return;
+  if(e.code === "Space"){ e.preventDefault(); const b = document.getElementById("play"); if(b) b.click(); if(e.target.blur) e.target.blur(); return; }
+  if(e.key === "m" || e.key === "M"){ e.preventDefault(); if(typeof obMixer === "function") obMixer(); msRefresh(); return; }
+  if(e.key === "b" || e.key === "B"){ e.preventDefault(); msBypass(); }
+});
+/* per il ritratto nella casa */
+function msView(){ return { on:!!S.mods.ms && !S.ms.bypass, m:MS.meter, hot:performance.now() - MS.hitT < 90 }; }
+/* aggiunto o tolto dalla board: il motore si adegua */
+setInterval(()=>{ const s = (!!S.mods.ms) + ":" + S.ms.bypass; if(s !== MSV.sig){ MSV.sig = s; msApply(); msRefresh(); } }, 250);
 
 /* ===== Sessioni =====
    Board e strumenti salvano già il loro stato nel browser (stessa origine della board).
@@ -3189,7 +3684,7 @@ function sessApply(obj, handle){
 function fromBoardSession(o){
   const st = Object.assign({}, o.storage); let b = null; try{ b = JSON.parse(st["s33-board-v2"] || "null"); }catch(e){}
   delete st["s33-board-v2"]; const vol = st["s33-board-v2-vol"]; delete st["s33-board-v2-vol"]; if(vol != null) st[KEY + "-vol"] = vol;
-  const mods = {}, used = ORDER.filter(k=>!["split","chord","lp","ac","hx","ain","bm","orb"].includes(k)).filter(k=>k !== "midi2" || (b && b.cables || []).some(c=>c.a.m === "midi2"));
+  const mods = {}, used = ORDER.filter(k=>!["split","chord","lp","ac","hx","ain","bm","orb","ms"].includes(k)).filter(k=>k !== "midi2" || (b && b.cables || []).some(c=>c.a.m === "midi2"));
   used.forEach((k, i)=>{ mods[k] = [i % 5, Math.floor(i / 5)]; });
   const ns = { mods, cables:(b && b.cables) || [], mix:b && b.mix, clock:b && b.clock, midiIn:b && b.midiIn, midiOut:b && b.midiOut, rec:b && b.rec };
   st[KEY] = JSON.stringify(ns);
@@ -3260,6 +3755,7 @@ const CAT = {
   split:{n:"MIDI SPLIT", s:"One MIDI channel per output (Logic)", g:"svc"},
   chord:{n:"CHORDS", s:"Chords and arpeggios (MIDI)", g:"svc"},
   orb:{n:"ORBIT", s:"8-track note sequencer · scenes and song", g:"svc"},
+  ms:{n:"MASTER", s:"EQ, glue, limiter, duck · mix bus", g:"svc"},
   lp:{n:"LOOPER", s:"4-track cassette looper", g:"fx"},
   ain:{n:"AUDIO IN", s:"Sound card or mic: guitar, voice, synths", g:"svc"},
   clock:{n:"CLOCK", s:"Common tempo", g:"svc"}, mixer:{n:"MIXER", s:"Fader, pan, send, mute, solo", g:"svc"},
@@ -3299,7 +3795,7 @@ function mkPanel(id){
 function placePanel(id){
   const p = P[id]; if(!p) return; const d = DEFS[id], W = cv.clientWidth, H = cv.clientHeight;
   let r;
-  if(FULL(id) || id === "orb") r = {x:10, y:10, w:W - 20, h:H - 20};
+  if(FULL(id) || id === "orb" || id === "ms") r = {x:10, y:10, w:W - 20, h:H - 20};
   else if(id === "fm"){ const w = Math.min(820, W - 60), h = H - 40; r = {x:(W - w) / 2, y:20, w, h}; }
   else if(id === "mixer"){ const n = Math.max(1, MIXCH.filter(([m])=>S.mods[m]).length), w = Math.min(1120, W - 60, 140 + n * 150), h = Math.min(640, H - 60);
     r = {x:(W - w) / 2, y:p.el.classList.contains("ovl") ? Math.max(10, H - h - 14) : (H - h) / 2, w, h}; } // "ovl": sopra Orbit, in basso
@@ -3319,10 +3815,10 @@ function placePanel(id){
 function openModule(k){
   if(!DEFS[k]) return; mkPanel(k); if(openK && openK !== k) P[openK].el.classList.remove("open");
   openK = k; placePanel(k); P[k].el.classList.add("open"); $("#back").classList.add("on"); PEEK.innerHTML = "";
-  hint(DEFS[k].name + " is open · Esc or ← Board to go back"); if(k === "lp") lpOpen(); if(k === "orb") obOpen();
+  hint(DEFS[k].name + " is open · Esc or ← Board to go back"); if(k === "lp") lpOpen(); if(k === "orb") obOpen(); if(k === "ms") msOpen();
   if(P[k].fr) setTimeout(()=>{ try{ P[k].fr.focus(); }catch(e){} }, 50);
 }
-function closeOpen(){ if(!openK) return; if(openK === "orb") obClose(); P[openK].el.classList.remove("open"); openK = null; $("#back").classList.remove("on"); hint(); }
+function closeOpen(){ if(!openK) return; if(openK === "orb") obClose(); if(openK === "ms") msClose(); P[openK].el.classList.remove("open"); openK = null; $("#back").classList.remove("on"); hint(); }
 function escOpen(e){ if(e.key === "Escape" && openK){ e.preventDefault(); closeOpen(); } }
 $("#back").onclick = closeOpen;
 const rebuildMixer = ()=>{ if(P.mixer){ DEFS.mixer.ui(P.mixer.bd); placePanel("mixer"); } };
@@ -3369,6 +3865,9 @@ function autoCable(k){
     [first, ...OS.filter(m=>S.mods[m] && m !== first && !hasIn(m, "midiIn"))].filter(Boolean).slice(0, 8).forEach((m, i)=>L("orb", "t" + (i + 1), m, "midiIn")); }
   if(SYN.includes(k) && S.mods.orb && !hasIn(k, "midiIn")){ const t = [1,2,3,4,5,6,7,8].find(i=>!hasOut("orb", "t" + i)); if(t) L("orb", "t" + t, k, "midiIn"); }
   if(k === "midi" && S.mods.orb && !hasIn("orb", "in")) L("midi", "midiOut", "orb", "in");
+  if(k === "ms"){ // il Duck ascolta la cassa: le note della batteria di Pulsar o della Drum Machine
+    if(S.mods.bm && !hasIn("ms", "midi")) L("bm", "mdr", "ms", "midi"); else if(S.mods.dm && !hasIn("ms", "midi")) L("dm", "midiOut", "ms", "midi");
+    if(MIXCH.every(([id])=>!S.mix[id].duck)){ const D = { vg:70, no:60, hx:40, ac:50, tc:40, gr:50, fm:40 }; for(const id in D) S.mix[id].duck = D[id]; rebuildMixer(); } }
   if(k === "lp" && S.mods.outm && !hasOut("lp", "out")) L("lp", "out", "outm", "in");
   if(k === "ain" && S.mods.lp){ const f = ["in2","in1","in3","in4"].find(p=>!S.cables.some(c=>c.b.m === "lp" && c.b.p === p)); if(f) L("ain", "out", "lp", f); }
   if(k === "split" && !hasIn("split", "in")){ const src = S.mods.midi ? "midi" : S.mods.midi2 ? "midi2" : null; if(src) L(src, "midiOut", "split", "in"); }
@@ -3691,6 +4190,17 @@ const PORT = {
         if(run || t.pend) e.r += run ? 3 : 9; e.gg.setAttribute("transform", `rotate(${e.r} ${e.cx} ${e.cy})`); e.gg.setAttribute("opacity", t.len || t.mode === "rec" || t.pend ? 1 : .35);
         const col = t.mode === "rec" || t.pend === "rec" ? "#e2402f" : t.mode === "dub" ? "#ff7a2f" : t.mode === "play" ? "#5fcf86" : t.len ? "#6d685d" : "#262421";
         st[i].setAttribute("fill", col); glow(st[i], t.mode === "rec" || t.mode === "dub" || t.mode === "play"); }); }; },
+  ms:(g,x,y,w,h,c)=>{ const n = 24, bw = (w - 60) / n, bars = [];
+    for(let i = 0; i < n; i++) bars.push(R(g, x + i * bw, y + h - 2, Math.max(1, bw - 1), 2, "#3d74c2", {rx:.5}));
+    const lu = tx(g, x + w, y + 15, 14, "—", {a:"end", mono:1, f:"#9fdcff", w:700, ls:"0"}), sub = tx(g, x + w, y + 27, 6.5, "LUFS", {a:"end", mono:1, f:"#8a8478", w:600, ls:".2"});
+    R(g, x + w - 52, y + h - 10, 52, 3, "#2a2826", {rx:1.5}); const gc = R(g, x + w - 52, y + h - 10, 0, 3, "#d29a2a", {rx:1.5});
+    R(g, x + w - 52, y + h - 4, 52, 3, "#2a2826", {rx:1.5}); const gl = R(g, x + w - 52, y + h - 4, 0, 3, "#ff8a3d", {rx:1.5});
+    const a = new Float32Array(2048);
+    return now=>{ const v = msView(), t = !v.on ? "OFF" : v.m.s <= -98 ? "—" : v.m.s.toFixed(1); if(lu.textContent !== t) lu.textContent = t;
+      gc.setAttribute("width", v.on ? Math.min(52, -v.m.grc / 12 * 52) : 0); gl.setAttribute("width", v.on ? Math.min(52, -v.m.grl / 12 * 52) : 0);
+      if(MS.an && ctx){ MS.an.getFloatFrequencyData(a); const nb = a.length;
+        bars.forEach((r, i)=>{ const f0 = 30 * Math.pow(16000 / 30, i / n), k = Math.min(nb - 1, Math.round(f0 / (ctx.sampleRate / 2) * nb)), val = Math.max(0, Math.min(1, (a[k] + 90 + 4.5 * Math.log2(f0 / 1000)) / 75)), hh = 2 + val * (h - 6);
+          r.setAttribute("y", y + h - hh); r.setAttribute("height", hh); r.setAttribute("fill", v.hot ? "#e2402f" : "#3d74c2"); }); } }; },
   orb:(g,x,y,w,h,c)=>{ const lw = w - 18, lanes = [], heads = [];
     for(let t = 0; t < 8; t++){ const ly = y + 1 + t * 5.4; R(g, x, ly, lw, 4, "#26282c", {rx:1}); lanes.push(el("g", {}, g)); heads.push(R(g, x, ly - .5, 1.6, 5, "#ffffff", {rx:.5, op:0})); }
     const lt = tx(g, x + w, y + 17, 15, "A", {a:"end", mono:1, f:c, w:700, ls:"0"}), sub = tx(g, x + w, y + 30, 6.5, "", {a:"end", mono:1, f:"#8a8478", w:600, ls:".2"});

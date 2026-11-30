@@ -4,7 +4,7 @@ A **modular studio in the browser** that gathers the S33 family in one place: sy
 
 Made for **Chrome on the Mac** with a MIDI keyboard and Logic Pro. It is a **PWA** in a single HTML file, with no dependencies: every instrument is embedded and runs on one shared audio engine.
 
-> A personal project of the S33 family. The full user manual, in Italian, is in [LEGGIMI.txt](LEGGIMI.txt). Current version: **0.23**.
+> A personal project of the S33 family. The full user manual, in Italian, is in [LEGGIMI.txt](LEGGIMI.txt). Current version: **0.24**.
 
 ---
 
@@ -15,7 +15,7 @@ Made for **Chrome on the Mac** with a MIDI keyboard and Logic Pro. It is a **PWA
 | Instruments | **Twin Core** (semi-modular mono), **Nostos One**, **Vega** (8-voice poly, Juno style), **Acid** (303-style bass line with 16-step sequencer), **Hexa** (6-operator FM, DX7 style, `.syx` banks), **Drum Machine L02** (10 voices, 8 patterns), **Pulsar** (808/909/606 drums + 303 bass), **Granular**, **JSB**, **FM-1** (hardware synth over USB) |
 | Effects | **Stompbox**, **Looper** (4 cassette tracks, 4 inputs, overdub, undo, WAV mixdown) |
 | MIDI | **MIDI In**, **MIDI In 2**, **MIDI Out**, **MIDI Split** (8 channels), **Chords** (chords and arpeggiator), **Orbit** (8-track note sequencer with scenes and song) |
-| Services | **Clock** (internal or Logic MIDI clock), **Mixer**, **Output** (with WAV recording), **Audio In** (audio interface / microphone) |
+| Services | **Clock** (internal or Logic MIDI clock), **Mixer**, **Output** (with WAV recording), **Audio In** (audio interface / microphone), **Master** (EQ, glue compressor, limiter with LUFS, sidechain duck) |
 
 ## Features
 
@@ -23,6 +23,7 @@ Made for **Chrome on the Mac** with a MIDI keyboard and Logic Pro. It is a **PWA
 - Click a module to open the real instrument full screen (Esc to return)
 - **Orbit**: piano roll with a CHORD tool and scale lock, clips of 1–8 bars each looping on its own length, scenes to launch live, a song chain, MIDI recording and step input, `.mid` export/import for Logic
 - **Logic Pro friendly**: MIDI clock follow, notes played at the time Logic sent them (adjustable TIMING look-ahead), All Notes Off, loop protection, MIDI Split by channel over the IAC bus
+- **Master** on the mix bus: drag-the-curve EQ, glue compressor, lookahead limiter with LUFS metering, A/B and presets; a **DUCK** knob on every Mixer channel for kick-driven sidechain pumping (from the kick audio, a MIDI note or the Clock)
 - **Audio In** with channel select, gain, VU meters and latency compensation for the Looper
 - **Sessions**: New, Open, Save to file, including every instrument's settings; Looper tapes saved at full quality with the **TAPES** option
 - **PANIC** closes every note on every module
@@ -36,7 +37,7 @@ Made for **Chrome on the Mac** with a MIDI keyboard and Logic Pro. It is a **PWA
 ### Install as an app
 
 ```bash
-cd v0.23
+cd v0.24
 python3 -m http.server 8033
 # open http://localhost:8033 in Chrome → ⋮ menu → Install S33 - Mother Board
 ```

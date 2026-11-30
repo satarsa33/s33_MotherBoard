@@ -1,5 +1,50 @@
-S33 - MOTHER BOARD · v0.23
+S33 - MOTHER BOARD · v0.24
 ==========================
+
+Novità della 0.24 · MASTER (il canale master) e DUCK nel Mixer
+  Un modulo nuovo nella lista (servizi). Quando c'è, tutto quello che arriva all'Output passa dal
+  Master: EQ → GLUE → LIMIT. Non servono cavi per il suono: il Master sta dentro l'Output.
+  Si apre a tutta pagina. In alto il percorso del suono; le sezioni spente sono barrate.
+  PRESET, A/B, BYPASS
+    - Preset di partenza: Clean, Glue, Club, Ambient. Toccando qualcosa il nome prende un asterisco.
+    - A e B: due regolazioni da confrontare (la prima volta B copia A). A⇄B COPY copia quella che
+      senti nell'altra. BYPASS (tasto B): il mix senza Master, per sentire la differenza.
+  EQ
+    - Cinque punti sulla curva: HPF (passa-alto, 12 o 24 dB per ottava), LOW, LOW MID, HIGH MID, HIGH.
+      Si trascinano (a destra e a sinistra la frequenza, su e giù il guadagno); la rotella su
+      LOW MID e HIGH MID cambia la larghezza (Q); doppio clic su un punto: torna a 0 dB.
+      Dietro, lo spettro del mix dopo il Master. Sotto, le stesse cose con le manopole.
+  GLUE (il compressore che tiene insieme il mix)
+    - THRESH, RATIO, ATTACK, RELEASE (o AUTO REL: si adatta da solo), MAKEUP, MIX (sotto il 100%
+      è compressione parallela). GR: quanto sta comprimendo.
+  LIMIT
+    - DRIVE alza il livello dentro il limiter (più forte, più limitato), CEILING è il tetto: niente
+      lo supera. Anticipo di 1,5 ms, così i picchi non scappano.
+    - LUFS, il volume percepito: INTEGRATED (dall'inizio; clic sul riquadro per ripartire),
+      SHORT-TERM (3 s), MOMENTARY (0,4 s), PEAK, e quanto lavora il limiter. Sulla barra i
+      riferimenti: −14 (streaming, bianco) e −9 (club, arancio).
+    - Il limiter fisso dell'Output: con il Master e LIMIT acceso si fa trasparente (l'ultima parola
+      è del Master); torna da solo con BYPASS, con LIMIT spento o togliendo il Master.
+    - La registrazione WAV della board (Master) prende il suono finito; il click di Orbit no.
+  DUCK (la cassa che fa "respirare" pad e basso)
+    - Nel Mixer ogni canale ha una manopola nuova, DCK: quanto si abbassa quel canale a ogni colpo.
+      La batteria a 0 (la cassa non si abbassa da sola), il pad molto, il basso un po'.
+      Aggiungendo il Master, se nessun canale aveva il DCK, partono dei valori di serie
+      (Vega 70%, Nostos 60%, Acid 50%, Granular 50%, Hexa 40%, Twin Core 40%, FM-1 40%).
+    - TRIGGER, cosa fa scattare il duck:
+        SC AUDIO: la cassa vera, con un cavo audio nella presa SC (THR: sopra questo livello scatta);
+        MIDI NOTE: una nota nella presa MIDI, di serie la 36 (cassa). LEARN: suona la nota e la
+        prende. Aggiungendo il Master il cavo MIDI viene dalla batteria di Pulsar (DRUM) o dalla
+        Drum Machine; da Orbit si collega a mano la traccia della batteria;
+        CLOCK: a ogni battito (o 1/2, 1/8), anche senza batteria. Serve il Clock su CLK.
+    - DEPTH: quanto scende un canale con DCK al 100%. ATTACK, HOLD, RELEASE (in ms o a tempo:
+      1/16, 1/8, 1/4 del BPM), CURVE (la forma della risalita). La curva rossa mostra il respiro su
+      una battuta; la lucina rossa si accende a ogni colpo.
+    - Se manca qualcosa (un cavo, il DCK dei canali) lo dice in giallo in alto.
+  TASTI con il Master aperto: barra spaziatrice Play/Stop, B bypass, M il Mixer sopra il Master
+  (per regolare i DCK sentendo il risultato), Esc chiude il Mixer o torna alla board.
+  Nella casa il Master mostra lo spettro (rosso al colpo del duck), i LUFS e quanto comprimono
+  Glue e Limit.
 
 Novità della 0.23 · ORBIT (sequencer di note a 8 tracce, con scene e brano)
   Un modulo nuovo nella lista (servizi): scrive e suona le parti dei synth, così la board fa un brano
@@ -239,7 +284,7 @@ Novità della 0.9 · ACID (bass line)
 Novità della 0.8 · APP (PWA)
   La Mother Board si installa come un'app: icona nel Dock, finestra sua, funziona anche offline.
   Il service worker ha bisogno di un indirizzo http, non di un file aperto con doppio clic:
-    1. Terminale:  cd ~/Desktop/S33_Project/"s33_Mother Board"/v0.23
+    1. Terminale:  cd ~/Desktop/S33_Project/"s33_Mother Board"/v0.24
                    python3 -m http.server 8033
     2. Chrome:     http://localhost:8033
     3. Menu ⋮ → "Trasmetti, salva e condividi" → "Installa S33 - Mother Board"
@@ -356,9 +401,10 @@ RICOSTRUIRE (cartella build; il modulo Chords è in build/mb_chord.js)
   Il template nasce da quello della Board, poi gli strumenti si incorporano con il build.py della Board:
   cd "s33_Mother Board"
   python3 build/mb_make.py "../s33 - Board/build/board-template.html" build/mb_ui.css build/mb_ui.html build/mb_ui.js build/mb-template.html
-  python3 "../s33 - Board/build/build.py" "../s33 - Twin Core/v9 (1.0.2)/index.html" "../s33_Stompbox/v3/index.html" "../s33_Drum Machine/s33-Drum Machine-L02/v1.3 (1.3.0)/index.html" "../s33 - Nostos One Synth/v7 (1.5.0)/index.html" "../s33 - JSB/v9/index.html" "../s33_Granular/s33_Granular Machine/v4 (Board)/index.html" "../s33_Vega/v9 (1.2.0)/index.html" build/mb-template.html "v0.23/index.html"
-  python3 build/mb_embed.py "../s33_Acid/v1 (1.0.0)/index.html" v0.23/index.html "../s33_Hexa/v1 (1.0.0)/index.html" "../s33_Pulsar/v4 (1.2.0)/index.html"
+  python3 "../s33 - Board/build/build.py" "../s33 - Twin Core/v9 (1.0.2)/index.html" "../s33_Stompbox/v3/index.html" "../s33_Drum Machine/s33-Drum Machine-L02/v1.3 (1.3.0)/index.html" "../s33 - Nostos One Synth/v7 (1.5.0)/index.html" "../s33 - JSB/v9/index.html" "../s33_Granular/s33_Granular Machine/v4 (Board)/index.html" "../s33_Vega/v9 (1.2.0)/index.html" build/mb-template.html "v0.24/index.html"
+  python3 build/mb_embed.py "../s33_Acid/v1 (1.0.0)/index.html" v0.24/index.html "../s33_Hexa/v1 (1.0.0)/index.html" "../s33_Pulsar/v4 (1.2.0)/index.html"
   (poi accanto a index.html i file di build/pwa, con VERSIONE nuova in sw.js)
   Pulsar si aggiunge con build/mb_patch_0.22_pulsar.py (già applicato a mb_make.py e mb_embed.py).
   I moduli Chords, Looper e Audio In sono in build/mb_chord.js, build/mb_looper.js e build/mb_audioin.js: mb_make.py li inserisce da solo.
+  Il Master è in build/mb_master.js (inserito da mb_make.py, che lo mette anche dentro l'Output e il Duck nel Mixer).
   Orbit è in build/mb_orbit.js (anche lui inserito da mb_make.py; le prese, i cavi automatici e il ritratto sono in mb_make.py e mb_ui.js).
