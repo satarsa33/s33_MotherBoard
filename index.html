@@ -1462,7 +1462,7 @@ function mixApply(){
 let mxAn = {};
 function buildMixerAudio(){
   MIXCH.forEach(([id])=>{ const m = S33mods[id];
-    m.pan = ctx.createStereoPanner(); m.duck = ctx.createGain(); m.out.connect(m.duck); m.duck.connect(m.pan); m.post = m.pan;   // duck: lo abbassa il Master
+    m.pan = ctx.createStereoPanner(); m.duck = ctx.createGain(); m.out.connect(m.duck); m.duck.connect(m.pan); m.post = m.pan;
     m.send = ctx.createGain(); m.send.gain.value = 0; m.post.connect(m.send); m.send.connect(S33mods.mixer.out);
     const a = ctx.createAnalyser(); a.fftSize = 1024; m.post.connect(a); mxAn[id] = a; });
   mixApply();
@@ -1648,7 +1648,7 @@ function buildOutput(){
   const lim = outTap = ctx.createDynamicsCompressor();
   lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12;
   outVol = ctx.createGain(); outVol.gain.value = volSlider.value / 100;
-  msInsert(m, lim); lim.connect(outVol);   // Output.in → Master → limiter fisso outVol.connect(ctx.destination);
+  msInsert(m, lim); lim.connect(outVol); outVol.connect(ctx.destination);
   const sp = ctx.createChannelSplitter(2); outVol.connect(sp);
   anL = ctx.createAnalyser(); anR = ctx.createAnalyser(); anL.fftSize = anR.fftSize = 1024;
   sp.connect(anL, 0); sp.connect(anR, 1);
@@ -3362,10 +3362,16 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 .ms-band .r{display:flex;gap:1px;justify-content:center}
 .ms-ks{display:flex;gap:6px;justify-content:space-around;flex-wrap:wrap;flex:none}
 .ms-k{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:46px;cursor:ns-resize;touch-action:none}
-.ms-k svg{width:44px;height:44px;display:block}
-.ms-k.s svg{width:32px;height:32px}.ms-k.s{min-width:36px}
-.ms-k span{font:800 8px/1 sans-serif;letter-spacing:.14em;color:#8f8a82}
-.ms-k b{font:700 9.5px/1 ui-monospace,Menlo,monospace;color:#f1ece4;white-space:nowrap}
+.ms-k svg{width:var(--ks,44px);height:var(--ks,44px);display:block}
+.ms-k.s svg{width:var(--kss,32px);height:var(--kss,32px)}.ms-k.s{min-width:36px}
+.ms-k span{font:800 calc(var(--ks,44px) * .17 + 1px)/1 sans-serif;letter-spacing:.14em;color:#8f8a82}
+.ms-k b{font:700 calc(var(--ks,44px) * .2 + 1px)/1 ui-monospace,Menlo,monospace;color:#f1ece4;white-space:nowrap;min-width:7.5ch;text-align:center}
+.ms-k.s b{font-size:calc(var(--kss,32px) * .27 + 1px);min-width:5.5ch}
+.ms-p[data-s="glue"],.ms-p[data-s="lim"]{--ks:clamp(52px,7.6vh,84px)}
+.ms-p[data-s="duck"]{--ks:clamp(44px,6.2vh,66px)}
+.ms-p[data-s="eq"]{--kss:clamp(32px,4.4vh,46px)}
+.ms-grcol{width:52px;flex:none;display:flex;flex-direction:column;align-items:center;gap:5px}
+.ms-grcol b{font:700 11px/1 ui-monospace,Menlo,monospace;min-width:5ch;text-align:center}
 .ms-k.dis{opacity:.35;pointer-events:none}
 .ms-seg{display:flex;gap:2px;background:#0c0b0b;border-radius:7px;padding:2px;border:1px solid #000}
 .ms-seg button{border:none;background:none;padding:5px 7px}
@@ -3378,10 +3384,11 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 .ms-bar i{position:absolute;left:0;right:0}
 .ms-bar.gr i{top:0;background:linear-gradient(#ff8a3d,#d29a2a)}
 .ms-bar.vu i{bottom:0;background:linear-gradient(0deg,#2f8f5a 0,#5fcf86 60%,#e8c547 82%,#e2402f 96%)}
-.ms-lufs{background:#0a0b0c;border:1px solid #000;border-radius:8px;padding:8px 10px;box-shadow:inset 0 2px 6px #000;display:flex;flex-direction:column;gap:6px;min-width:178px;cursor:pointer}
-.ms-lufs .r2{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font:700 10px/1 ui-monospace,Menlo,monospace;color:#c9c2b2}
+.ms-lufs{background:#0a0b0c;border:1px solid #000;border-radius:8px;padding:clamp(8px,1.4vh,14px) clamp(10px,1.2vw,16px);box-shadow:inset 0 2px 6px #000;display:flex;flex-direction:column;gap:clamp(6px,1.1vh,11px);min-width:200px;flex:1;max-width:330px;cursor:pointer}
+.ms-lufs .r2{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font:700 clamp(10px,1.4vh,13px)/1 ui-monospace,Menlo,monospace;color:#c9c2b2}
+.ms-lufs .r2 b{min-width:10ch;text-align:right}
 .ms-lufs .r2 span{font:700 8px/1 sans-serif;letter-spacing:.18em;color:#8f8a82}
-.ms-lufs .big{font:800 24px/1 ui-monospace,Menlo,monospace;color:#9fdcff;text-shadow:0 0 10px #5aa0ff66}
+.ms-lufs .big{font:800 clamp(24px,4vh,40px)/1 ui-monospace,Menlo,monospace;min-width:5ch!important;color:#9fdcff;text-shadow:0 0 10px #5aa0ff66}
 .ms-tg{height:8px;border-radius:4px;background:#1b1a19;position:relative;overflow:hidden}
 .ms-tg i{position:absolute;top:0;bottom:0}
 .ms-bot{display:flex;align-items:center;gap:10px;flex:none;flex-wrap:wrap}
@@ -3437,10 +3444,10 @@ function msUIBuild(bd){
         <div class="ms-ks" data-o="dks"></div></div></div>
     <div class="ms-p" data-s="glue"><div class="ms-ph"><span class="d" style="background:#d29a2a"></span><b>GLUE</b><span class="ms-cap" style="margin-left:6px">bus compressor</span><span class="ms-sp"></span><button class="ms-pw" data-pw="glue">ON</button></div>
       <div class="ms-body" style="flex-direction:row;align-items:center"><div class="ms-ks" data-o="gks" style="flex:1"></div>
-        <div style="display:flex;flex-direction:column;align-items:center;gap:5px"><div class="ms-bar gr" style="height:96px"><i data-o="grc"></i></div><span class="ms-cap">GR</span><b data-o="grct" style="font:700 10px ui-monospace,Menlo,monospace">0.0</b></div></div></div>
+        <div class="ms-grcol"><div class="ms-bar gr" style="height:clamp(96px,16vh,170px);width:14px"><i data-o="grc"></i></div><span class="ms-cap">GR</span><b data-o="grct">0.0</b></div></div></div>
     <div class="ms-p" data-s="lim"><div class="ms-ph"><span class="d" style="background:#ff8a3d"></span><b>LIMIT</b><span class="ms-cap" style="margin-left:6px">lookahead 1.5 ms</span><span class="ms-sp"></span><button class="ms-pw" data-pw="lim">ON</button></div>
-      <div class="ms-body" style="flex-direction:row;align-items:center;gap:12px"><div class="ms-ks" data-o="lks" style="flex-direction:column"></div>
-        <div class="ms-mt"><div class="ms-bar vu" style="height:110px"><i data-o="vl"></i></div><div class="ms-bar vu" style="height:110px"><i data-o="vr"></i></div><div class="ms-bar gr" style="height:110px;width:10px"><i data-o="grl"></i></div></div>
+      <div class="ms-body" style="flex-direction:row;align-items:center;gap:12px"><div class="ms-ks" data-o="lks" style="flex-direction:column;gap:clamp(8px,2.4vh,26px)"></div>
+        <div class="ms-mt"><div class="ms-bar vu" style="height:clamp(110px,20vh,220px);width:14px"><i data-o="vl"></i></div><div class="ms-bar vu" style="height:clamp(110px,20vh,220px);width:14px"><i data-o="vr"></i></div><div class="ms-bar gr" style="height:clamp(110px,20vh,220px);width:12px"><i data-o="grl"></i></div></div>
         <div class="ms-lufs" data-o="lufs" title="Click: restart the integrated measure">
           <div class="r2"><span>INTEGRATED</span><b class="big" data-o="li">—</b></div>
           <div class="r2"><span>SHORT-TERM</span><b data-o="ls">—</b></div>
@@ -3507,7 +3514,7 @@ function msBuildKnobs(){
   }
   // GLUE
   const G = q("gks"); G.innerHTML = ""; const g = p.glue, gold = "#d29a2a";
-  G.style.display = "grid"; G.style.gridTemplateColumns = "repeat(3,1fr)"; G.style.gap = "10px 6px";
+  G.style.display = "grid"; G.style.gridTemplateColumns = "repeat(3,minmax(0,1fr))"; G.style.gap = "clamp(8px,2vh,22px) 6px"; G.style.alignContent = "center";
   msKnob(G, { label:"THRESH", col:gold, min:-40, max:0, step:.5, def:-14, zero:0, get:()=>g.thr, set:v=>g.thr = v, fmt:v=>msDb(v) + " dB" });
   msKnob(G, { label:"RATIO", col:gold, log:1, min:1, max:10, def:2, get:()=>g.ratio, set:v=>g.ratio = Math.round(v * 10) / 10, fmt:v=>v.toFixed(1) + " : 1" });
   msKnob(G, { label:"ATTACK", col:gold, log:1, min:.3, max:100, def:10, get:()=>g.att, set:v=>g.att = v, fmt:v=>(v < 10 ? v.toFixed(1) : Math.round(v)) + " ms" });
